@@ -1,5 +1,19 @@
 # Changelog
 
+## [2.24.0] - 2026-11-29
+
+### Changed
+- **New tasks and items are born in the filter you are looking at.** With
+  `#dev` selected, the Tags field of a new TODO'S task starts as `dev`; with
+  `#frescos` selected, a new SHOPPING item starts in the `frescos` aisle. The
+  seed is plain editable text (still without `#`, like the edit dialog), so
+  extra tags can be appended or it can be cleared.
+- "No filter" keeps the previous behaviour (empty Tags field), and so does the
+  "Untagged" chip: `__untagged__` is a pseudo-filter the server would reject
+  as a tag, so it never reaches the field.
+- The field keeps the focus on *Task*/*Item*: only the Tags text is prefilled,
+  and the new row shows up immediately under the active filter.
+
 ## [2.23.0] - 2026-11-29
 
 ### Changed

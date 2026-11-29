@@ -1155,3 +1155,36 @@ La redundancia real era fila ↔ lápiz; el ojo era el único camino de lectura,
 | Sin referencias huérfanas | PASS | `grep` de `eye`, `show_details`, `on_details`, `on_rename`, `edit_details`, `no_details` en `kindlehome.koplugin/` y `scripts/` solo en este ledger |
 
 Pendiente en PW5: abrir/cerrar la vista 5 veces sin ghosting (repintado de `PressFeedback` con el `TextViewer` encima); reempaquetado con `#kindlehome` (9) y shopping (11) tras recuperar 48 dp por fila; título de 40 caracteres y nota de 1000 bytes; escalas S–XL y apaisado; `crash.log` sin `Error when loading`.
+
+## 20) Fase 52 — nuevo tag/pasillo precargado desde el filtro (release 2.24.0)
+
+### Motivo y causa raíz
+
+Crear una tarea mientras se mira un tag filtrado costaba volver a teclear el tag: con `#dev` activo, `TodosView:add_task` abría el modal con el campo *Tags* siempre vacío (`prompt_task(_("New task"), "", "", "", "", …)`), así que la tarea nacía sin tag, fuera de la lista que el usuario tenía delante. SHOPPING repetía el patrón exacto: `prompt_item` sembraba el campo Tags desde `item.tags`, y en creación `item` era `nil`.
+
+### Decisiones
+
+- **Una regla, un helper**: `DashboardModel.filter_tag_seed(filter, parse_tags)` (en `lib/dashboard_model.lua`, dueño del centinela) devuelve el tag canónico **sin `#`** —la misma forma que `tags_to_input` y que el editor de SHOPPING— o `""`. Con una implementación única ambas vistas no duplican la regla del centinela.
+- **El centinela no es un tag**: `UNTAGGED_FILTER = "__untagged__"` empieza por `_` y no cumple `TAG_PATTERN = ^[a-z0-9][a-z0-9_%-]*$` (`lib/todos.lua`, `lib/shopping.lua`), así que sembrarlo haría que Save respondiera «invalid tags». Se excluye explícitamente y se valida de forma defensiva con el `parse_tags` de cada cliente: cualquier filtro que no produzca exactamente un tag (`"all"`, basura) también devuelve `""`.
+- **TODO'S**: `TodosView:_new_task_tags()` pasa el seed como 3.er argumento de `prompt_task`; `add_task` ya no envía `""`. El lápiz (`rename_task`) sigue precargando los tags de la tarea: no se toca.
+- **SHOPPING**: `prompt_item(title, item, on_save, initial_tags)` gana un 4.º argumento **opcional** (el campo Tags queda `initial_tags or table.concat(item.tags or {}, " ")`), y `add_item` pasa `self:_new_item_tags()`. `edit_item` no cambia y el modal conserva sus 5 campos.
+- **El foco no se mueve**: solo se precarga el texto del campo Tags; el teclado sigue abriendo en *Task*/*Item*, que es lo que el usuario va a escribir.
+- **Se ve el resultado**: la tarea/ítem nace con ese tag, así que `_apply_local` la deja visible en la lista filtrada al instante, sin esperar al refresco diferido.
+
+### Desviaciones registradas
+
+- **No se limpia el filtro al crear**: el usuario sigue donde estaba. Limpiarlo devolvería la lista completa y escondería entre el resto la fila recién creada.
+- **El seed es texto editable**, no un tag fijo: se puede ampliar (`dev urgente`) o borrar, y no se re-aplica al editar una fila existente.
+- **Sin indicación visual extra** dentro del modal: el propio valor del campo ya lo comunica y un chip adicional reduciría el ancho útil del formulario.
+- **Guard nuevo barato**: `check_invariants.sh` exige `DashboardModel.filter_tag_seed` y su uso en ambas vistas (`_new_task_tags`/`_new_item_tags`), para que nadie vuelva a enviar el campo vacío.
+- Los smokes abren el modal de creación dentro de un filtro (`#casa`, `#frescos`) y con `view.tag_filter = "__untagged__"`; los diálogos extra se registran antes de que los smokes existentes tomen `dialogs[#dialogs]`, así que no alteran sus aserciones.
+
+### Verificación (2026-11-29, Linux dev, `luac5.1` / `lua5.1` / `luajit`)
+
+| Gate | Resultado | Evidencia |
+| --- | --- | --- |
+| `./scripts/check_lua51.sh` | PASS | `OK: all kindlehome.koplugin Lua files parse as Lua 5.1 (luac5.1)` |
+| `./scripts/check_invariants.sh` | PASS | Guard «filter-seeded creates»: `filter_tag_seed` en el modelo y cableado en `ui/todos.lua`/`ui/shopping.lua` |
+| `./scripts/smoke_ui.sh` | PASS | `todos.lua`: crear con `#casa` filtra → campo Tags `casa` y *Task* vacío; `__untagged__` → vacío; «No filter» → vacío. `shopping.lua`: con `#frescos` → `frescos` y nombre/cantidad/precio vacíos; `__untagged__` y «No filter» → vacío. Ambos bajo `luajit` |
+
+Pendiente en PW5: crear tarea con `#dev` y comprobar que aparece en la lista filtrada sin teclear el tag; lo mismo en shopping con `#frescos`; escalas S–XL y `crash.log` sin `Error when loading`.
