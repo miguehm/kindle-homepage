@@ -1,5 +1,25 @@
 # Changelog
 
+## [2.23.0] - 2026-11-29
+
+### Changed
+- **One destination per control in TODO'S and SHOPPING.** Tapping a row now
+  opens a read-only view of the task/item instead of the editor, and the pencil
+  is the only way into the editor. The per-row eye icon is gone (asset
+  included), so rows no longer carry a redundant action pair and the text gains
+  a 48 dp slot (~13 % wider), which trims fewer titles to two lines.
+- The read-only view always renders: the full title, status, the same meta
+  line as the row (tags and due date, or quantity/price/aisle for shopping) and
+  the full note, with `No notes.` when empty. Tapping a task without notes no
+  longer ends in a "No details" notice.
+- The full title is repeated at the top of the read-only view, because the
+  window bar ellipsizes long ones (`si tengo un filtro tag seleccionado, auto…`).
+
+### Removed
+- `assets/icons/action/eye.svg`, the `on_details`/`on_edit_details` callbacks,
+  `kh:todos:details`/`kh:shopping:details` and the `todos_no_details` /
+  `shopping_no_details` messages.
+
 ## [2.22.0] - 2026-11-29
 
 ### Changed

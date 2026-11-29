@@ -1114,3 +1114,44 @@ Alturas reales por fila (escala 1.0, `theme.lua`): 48 dp (slot táctil, título 
 | Simulación con alturas reales (viewport 813 dp, 484 dp de lista) | PASS | 20 títulos de 1 línea: 10/página; 2 líneas: 4/página; mixto 3×105 + 17×48: 6 en la primera página y 10 en las siguientes (antes 5 en todas) |
 
 Pendiente en PW5: comprobar con `#kindlehome` (9) y shopping (11) que entra la fila que falta; escalas 0.85/1.0/1.6 y apaisado; listas de 100+ ítems y coste del primer empaquetado; `crash.log` sin `Error when loading`.
+
+## 19) Fase 51 — una acción por destino en las filas de TODO'S y SHOPPING (release 2.23.0)
+
+### Motivo y causa raíz
+
+En 2.22.0 cada fila ofrecía tres caminos para dos destinos:
+
+1. **Tocar la fila** abría el editor completo (`rename_task` en TODO'S, `edit_item` en SHOPPING), es decir, un modal con teclado virtual.
+2. **El lápiz** abría **exactamente el mismo** editor (`on_edit_details` → `edit_details` → `rename_task`; en SHOPPING `kh:shopping:edit`).
+3. **El ojo** abría un `TextViewer` con **solo** el campo `details`; si la tarea no tenía nota, mostraba el aviso "No details for this task" y no abría nada.
+
+La redundancia real era fila ↔ lápiz; el ojo era el único camino de lectura, pero estrecho (nunca mostraba título, tags, vencimiento, cantidad o precio) y con un callejón sin salida cuando no había nota. En e-ink el peor error posible era además el más probable: un roce en la fila (el control más grande) abría el modal de 4/5 campos con teclado, con su descarga de refresco.
+
+### Decisiones
+
+- **Un destino por control**: la fila completa es el camino de lectura y el lápiz el único camino de escritura. El checkbox y la papelera conservan su comportamiento (marcar y eliminar con confirmación).
+- **Se elimina el ojo**: fuera `assets/icons/action/eye.svg`, el fallback `notice-info`, `on_details`/`on_edit_details`/`edit_details`, el URI `kh:todos:details`/`kh:shopping:details` (sin generadores externos) y los mensajes `todos_no_details`/`shopping_no_details`.
+- **La fila abre una vista, no la nota**: `TodosView:view_task(row)` y `ShoppingView:view_item(row)` reciben la **fila ya formateada** por `lib/dashboard_model.lua` (título, `meta`, `details`, `group_label`, `done`/`purchased`), así que la vista reutiliza las mismas cadenas de la lista y no duplica formateadores de fecha/precio.
+- **La vista siempre pinta algo**: el **título completo** en la primera línea (la barra de la ventana lo elide: `si tengo un filtro tag seleccionado, auto…`), `Status: Open|Done`, la línea `meta` de la fila (se omite el `—` de TODO'S), `Aisle: #<pasillo>` solo en ítems pendientes y la nota completa o `No notes.`. Abrir una tarea sin nota ya no es un aviso sin salida.
+- **Título completo en el cuerpo**: el `TextViewer` sigue recibiendo el título para la barra, pero el cuerpo lo repite como primera línea (y una línea en blanco después) para que un título largo nunca quede sin salida. Cubierto en ambos smokes con `text:find(title) == 1`.
+- **Ancho recuperado**: el slot del ojo ocupaba 48 dp (≈96 px en PW5) de cada fila; el texto gana ese ancho (≈13 %), lo que reduce los títulos de 2 líneas y, con el empaquetado por altura de la Fase 50, puede subir una fila por página.
+- **Se mantiene el preview** de 2 líneas de la nota en la fila: patrón «preview recortado → expandir» y el título completo ya no queda truncado sin salida.
+
+### Desviaciones registradas
+
+- **Cambio de comportamiento:** tocar la fila ya no abre el editor. Editar cuesta 1 toque en el lápiz (48 dp) y 2 si se pasó primero por la vista; se acepta a cambio de no abrir el teclado por accidente. `on_rename` (TODO'S) desaparece porque su único consumidor era el `TapRow`.
+- **Se descartó la expansión en línea** (acordeón) de la nota: rompe el empaquetado por altura, re-mide la página y provoca un salto de layout en e-ink.
+- **La vista es de solo lectura**, sin botones propios (Editar/Marcar/Eliminar): `TextViewer` nativo da scroll, cierre por toque/back y cero widgets nuevos. Si en PW5 se echa en falta, la Fase 51b puede añadir un panel con acciones sin tocar las tarjetas.
+- **Descubribilidad:** no se añade chevron `›`. El feedback de inversión de `PressFeedback` sobre la fila es la única pista; si en dispositivo no se lee, se puede añadir un glifo de ~8 dp sin recuperar el slot de 48 dp.
+- El smoke de SHOPPING no re-verifica la vista tras una escritura porque `merge_payload` del stub devuelve siempre los ítems originales; el caso equivalente (la vista refleja la nota guardada) sí se cubre en `todos.lua`, cuyo stub sí fusiona la respuesta.
+
+### Verificación (2026-11-29, Linux dev, `luac5.1` / `lua5.1` / `luajit`)
+
+| Gate | Resultado | Evidencia |
+| --- | --- | --- |
+| `./scripts/check_lua51.sh` | PASS | `OK: all kindlehome.koplugin Lua files parse as Lua 5.1 (luac5.1)` |
+| `./scripts/check_invariants.sh` | PASS | Guard «row actions»: sin `eye.svg`, sin `"action", "eye"` en las tarjetas, sin `show_details`, `on_view` cableado en ambas, un único `on_edit` por fila, `view_task`/`view_item` presentes y `No notes.` en ambas vistas |
+| `./scripts/smoke_ui.sh` | PASS | `todos.lua`: la fila abre el viewer (título como primera línea del cuerpo, `Status: Open`, `#casa`, nota completa) y **no** el editor; tarea sin nota → `No notes.`; la vista refleja la nota guardada; un lápiz por fila, ningún `eye.svg`; el lápiz conserva el prefill. `shopping.lua`: título al inicio del cuerpo, `Status: Pending`, `Aisle: #frescos`, `2 kg` y la nota; sin nota → `No notes.`; un lápiz por fila. Ambos bajo `luajit` |
+| Sin referencias huérfanas | PASS | `grep` de `eye`, `show_details`, `on_details`, `on_rename`, `edit_details`, `no_details` en `kindlehome.koplugin/` y `scripts/` solo en este ledger |
+
+Pendiente en PW5: abrir/cerrar la vista 5 veces sin ghosting (repintado de `PressFeedback` con el `TextViewer` encima); reempaquetado con `#kindlehome` (9) y shopping (11) tras recuperar 48 dp por fila; título de 40 caracteres y nota de 1000 bytes; escalas S–XL y apaisado; `crash.log` sin `Error when loading`.

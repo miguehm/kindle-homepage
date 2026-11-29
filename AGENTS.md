@@ -45,6 +45,7 @@ Scope: `kindlehome.koplugin/` (KOReader plugin, Kindle e-ink target). Desktop KO
 
 ## Quality
 - No dead code; no silent broad exception swallowing that hides corruption/state bugs.
+- Row actions in TODO'S and SHOPPING: the row body opens the read-only view (`TodosView:view_task` / `ShoppingView:view_item`) and the pencil is the only way into the editor. Never reintroduce a per-row "details"/eye icon: the view must always render (status, the row's meta line and the full note or `No notes.`), so tapping a row can never dead-end in a notice.
 - List pages (TODO'S and SHOPPING) are packed by real height through `lib/render/list_fit.lua`: each page starts at a cursor and grows until the next real row (with its `details` and, in shopping, its aisle header) no longer fits. The leftover is one block before the pager, never space between rows, and the breaks are cached by layout key. Never reintroduce a hard-coded row cap, a `page_size > 10` clamp in the model, or an inter-row filler.
 - Keep UI messages brief/actionable (no stack traces to end users). Prefer centralized mapping in `ui/messages.lua` for user-facing states/errors.
 - Record deviations and verification runs in `docs/internals/PLAN.md` ledgers when work diverges or is validated.
