@@ -156,6 +156,30 @@ local function fmt_clock(ts, use_24h)
     return meridiem and (clock .. " " .. meridiem) or clock
 end
 
+-- Absolute completion stamp for a row: "27 Nov, 14:00", or "27 Nov 2025,
+-- 14:00" when the year is not the current one. The server sends RFC3339 UTC
+-- (done_at / purchased_at); parse_time converts it to the device's local time,
+-- the same clock the hero and the due-date presets use. MONTHS keeps the month
+-- English regardless of the device C locale, and fmt_clock honours the 12/24h
+-- setting. Returns nil for a missing or unparseable value: the row omits the
+-- stamp instead of inventing one.
+function DashboardModel.format_completed_at(iso, opts, now)
+    local ts = DashboardModel.parse_time(iso)
+    if not ts then return nil end
+    local ok, fields = pcall(os.date, "*t", ts)
+    if not ok or type(fields) ~= "table" then return nil end
+    local month = MONTHS[fields.month]
+    if not month then return nil end
+    local label = tostring(fields.day) .. " " .. month
+    local ok_now, current = pcall(os.date, "*t", tonumber(now) or os.time())
+    if ok_now and type(current) == "table" and current.year ~= fields.year then
+        label = label .. " " .. tostring(fields.year)
+    end
+    local clock = fmt_clock(ts, opts and opts.clock_24h == true)
+    if not clock then return nil end
+    return label .. ", " .. clock
+end
+
 -- Absolute refresh time ("Updated 10:40"). Unlike "5 min ago" it does not
 -- change every minute, so the stories card is not repainted on clock ticks.
 local function freshness_label(state, use_24h)
@@ -404,8 +428,16 @@ end
 -- replace `last_state` on every refresh, so an entry dies with its state).
 local todo_rows_cache = setmetatable({}, { __mode = "k" })
 
-local function todo_row(task, today, limit)
+local function todo_row(task, today, limit, opts, now)
     local parts = {}
+    -- A completed task leads with when it was completed: `line_fit` clips from
+    -- the right, so the new datum must not be the first token to disappear on a
+    -- narrow row. Open tasks keep the previous order (tags, then due date).
+    local completed = nil
+    if task.done then
+        completed = DashboardModel.format_completed_at(task.done_at, opts, now)
+        if completed then table.insert(parts, "Done " .. completed) end
+    end
     local tag_parts = {}
     for _, tag in ipairs(task.tags or {}) do
         table.insert(tag_parts, "#" .. tostring(tag))
@@ -422,6 +454,8 @@ local function todo_row(task, today, limit)
         title = tostring(task.title or ""),
         done = task.done == true,
         due_date = task.due_date,
+        done_at = task.done_at,
+        completed = completed,
         tags = task.tags or {},
         meta = #parts > 0 and table.concat(parts, " · ") or "—",
         details = details,
@@ -430,19 +464,21 @@ local function todo_row(task, today, limit)
     }
 end
 
-local function cached_todo_rows(state, payload, today, limit)
+local function cached_todo_rows(state, payload, today, limit, opts, now)
+    local use_24h = opts and opts.clock_24h == true or false
     local cached = todo_rows_cache[state]
     if cached and cached.payload == payload and cached.today == today
-            and cached.limit == limit then
+            and cached.limit == limit and cached.use_24h == use_24h then
         return cached.rows, cached.total
     end
     local rows, total = {}, 0
     for _, task in ipairs(payload.items or {}) do
-        rows[#rows + 1] = todo_row(task, today, limit)
+        rows[#rows + 1] = todo_row(task, today, limit, opts, now)
         total = total + 1
     end
     todo_rows_cache[state] = {
-        payload = payload, today = today, limit = limit, rows = rows, total = total,
+        payload = payload, today = today, limit = limit, use_24h = use_24h,
+        rows = rows, total = total,
     }
     return rows, total
 end
@@ -479,7 +515,7 @@ function DashboardModel.build_todos(state, opts)
     -- One row per task, built once per state and reused by every packing
     -- probe. `tasks` keeps the filtered order and `longest` drives the layout
     -- key/signature.
-    local all_rows, total_rows = cached_todo_rows(state, payload, today, limit)
+    local all_rows, total_rows = cached_todo_rows(state, payload, today, limit, opts, now)
     local tasks = {}
     local longest = 0
     for _, row in ipairs(all_rows) do
@@ -647,15 +683,6 @@ local function shop_quantity(quantity, unit)
     return text
 end
 
-local function shop_day(iso)
-    if type(iso) ~= "string" then return nil end
-    local _, month, day = iso:match("^(%d%d%d%d)%-(%d%d)%-(%d%d)")
-    if not month then return nil end
-    local name = MONTHS[tonumber(month)]
-    if not name then return nil end
-    return tostring(tonumber(day)) .. " " .. name
-end
-
 local function shop_group_label(item)
     if item.purchased then return "Purchased" end
     local tag = (item.tags and item.tags[1]) or ""
@@ -738,13 +765,18 @@ function DashboardModel.build_shopping(state, opts)
     end
 
     local function item_row(item)
-        local meta_parts = { shop_quantity(item.quantity, item.unit) }
+        local meta_parts = {}
+        -- Purchased rows lead with when they were bought, for the same reason
+        -- as completed tasks: `line_fit` clips from the right.
+        local completed = nil
+        if item.purchased then
+            completed = DashboardModel.format_completed_at(item.purchased_at, opts, now)
+            if completed then table.insert(meta_parts, "Bought " .. completed) end
+        end
+        table.insert(meta_parts, shop_quantity(item.quantity, item.unit))
         local price = shop_price(item.price_minor, item.currency or currency)
         if price then table.insert(meta_parts, price) end
-        if item.purchased then
-            local bought = shop_day(item.purchased_at)
-            if bought then table.insert(meta_parts, "Bought " .. bought) end
-        else
+        if not item.purchased then
             local due_label = format_due(item.due_date)
             if due_label then
                 local class = classify_due(item.due_date, today, limit)
@@ -757,6 +789,8 @@ function DashboardModel.build_shopping(state, opts)
             title = tostring(item.title or ""),
             purchased = item.purchased == true,
             due_date = item.due_date,
+            purchased_at = item.purchased_at,
+            completed = completed,
             tags = item.tags or {},
             meta = table.concat(meta_parts, " · "),
             details = details,
@@ -770,9 +804,11 @@ function DashboardModel.build_shopping(state, opts)
     -- Rows for every item (unfiltered) drive the layout key and the digest;
     -- they are formatted once per state and reused by every packing probe.
     local all_rows, rows = {}, {}
+    local use_24h = opts.clock_24h == true
     local cached_rows = shop_rows_cache[state]
     if cached_rows and cached_rows.payload == payload and cached_rows.currency == currency
-            and cached_rows.today == today and cached_rows.limit == limit then
+            and cached_rows.today == today and cached_rows.limit == limit
+            and cached_rows.use_24h == use_24h then
         all_rows = cached_rows.rows
     else
         for _, item in ipairs(payload.items or {}) do
@@ -780,7 +816,7 @@ function DashboardModel.build_shopping(state, opts)
         end
         shop_rows_cache[state] = {
             payload = payload, currency = currency, today = today, limit = limit,
-            rows = all_rows,
+            use_24h = use_24h, rows = all_rows,
         }
     end
     for _, row in ipairs(all_rows) do
