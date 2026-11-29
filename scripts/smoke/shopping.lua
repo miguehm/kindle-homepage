@@ -840,13 +840,66 @@ for i = #writes, 1, -1 do
 end
 assert(toggle_write and toggle_write.purchased == true, "toggle failed")
 
--- Edit: row tap opens the five-field editor; only the diff is sent.
+-- Read path: the row body opens the read-only view; the pencil opens the
+-- five-field editor. Only the diff is sent by the editor.
 local rows = {}
 for _, input in ipairs(inputs) do
     if input.is_row then rows[#rows + 1] = input end
 end
 assert(#rows >= 3, "item rows missing")
+for _, widget in ipairs(tap_icons) do
+    assert(not (type(widget.file) == "string" and widget.file:find("eye.svg", 1, true)),
+        "rows must not ship a per-row details icon (the row opens the view)")
+end
+local edit_icons = {}
+for _, widget in ipairs(tap_icons) do
+    if type(widget.file) == "string" and widget.file:find("/edit.svg", 1, true) then
+        edit_icons[#edit_icons + 1] = widget
+    end
+end
+assert(#edit_icons == #rows, "exactly one pencil per item row")
+local dialogs_before_view = #dialogs
+local views_before_view = #viewers
 rows[1]:onTapRow()
+assert(#dialogs == dialogs_before_view, "tapping a row must not open the editor")
+assert(#viewers == views_before_view + 1, "tapping a row must open the read-only view")
+local viewed = viewers[#viewers]
+assert(viewed.title == "Patatas", "the view must carry the item title")
+assert(viewed.text:find(viewed.title, 1, true) == 1,
+    "the item view body must start with the full title (the window bar truncates it)")
+assert(viewed.text:find("Status: Pending", 1, true) ~= nil, "the item view must show the status")
+assert(viewed.text:find("Aisle: #frescos", 1, true) ~= nil, "the item view must show the aisle")
+assert(viewed.text:find("2 kg", 1, true) ~= nil, "the item view must show the quantity")
+assert(viewed.text:find("Las de bolsa", 1, true) ~= nil, "the item view must show the full note")
+
+-- An item without notes opens the same view with a placeholder.
+local function latest_rows()
+    local model = captured_shell.body.model.shopping
+    local flat = {}
+    for _, group in ipairs(model.groups or {}) do
+        for _, item in ipairs(group.items or {}) do flat[#flat + 1] = item end
+    end
+    local out = {}
+    for index = #inputs, 1, -1 do
+        if inputs[index].is_row then
+            table.insert(out, 1, inputs[index])
+            if #out == #flat then break end
+        end
+    end
+    return out, flat
+end
+local current_rows, current_items = latest_rows()
+for index, item in ipairs(current_items) do
+    if tostring(item.details or "") == "" then
+        current_rows[index]:onTapRow()
+        assert(viewers[#viewers].title == item.title, "the empty-note view must identify the item")
+        assert(viewers[#viewers].text:find("No notes.", 1, true) ~= nil,
+            "the item view must render a placeholder when there are no notes")
+        break
+    end
+end
+
+icon("edit"):onTapIcon()
 local edit_dialog = dialogs[#dialogs]
 assert(edit_dialog.fields[1].text == "Patatas", "edit modal must be prefilled")
 assert(edit_dialog.fields[2].text == "2 kg", "quantity/unit not prefilled")
@@ -867,10 +920,6 @@ assert(update_write.patch.quantity == 3 and update_write.patch.unit == nil,
     "quantity change missing (unchanged unit must not be resent)")
 assert(update_write.patch.price_minor == "", "clearing the price must send an empty value")
 assert(update_write.patch.due_date == nil, "unchanged due date must not be resent")
-
-icon("eye"):onTapIcon()
-assert(viewers[#viewers] and viewers[#viewers].text == "Las de bolsa",
-    "eye icon must open the full note")
 
 local del = icon("delete")
 assert(del and del.dimen.w >= 96, "delete button missing")

@@ -668,14 +668,10 @@ refresh:onTapIcon()
 assert(dispatched[#dispatched].id == "refresh" and dispatched[#dispatched].ctx.source == "todos",
     "refresh button must dispatch refresh from todos")
 assert(icon("book.opened") == nil, "tag chips must not render a book icon")
-local eye = nil
 for _, widget in ipairs(tap_icons) do
-    if type(widget.file) == "string" and widget.file:find("eye.svg", 1, true) then
-        eye = widget
-        break
-    end
+    assert(not (type(widget.file) == "string" and widget.file:find("eye.svg", 1, true)),
+        "rows must not ship a per-row details icon (the row opens the view)")
 end
-assert(eye and type(eye.on_tap) == "function", "eye details icon missing")
 
 local status_done = chip("Done: 1")
 assert(status_done and type(status_done.on_tap) == "function", "done status chip missing")
@@ -792,9 +788,48 @@ for _, widget in ipairs(tap_icons) do
         edit_icons[#edit_icons + 1] = widget
     end
 end
-assert(#edit_icons >= #rows, "edit details must be available on every row, even without details")
-assert(eye, "view details icon missing on every row")
+assert(#edit_icons == #rows, "exactly one pencil per row; the row body must not add a details icon")
+
+-- Read path: the row body opens the read-only view, never the editor.
+local dialogs_before_view = #dialogs
+local views_before_view = #viewers
 rows[1]:onTapRow()
+assert(#dialogs == dialogs_before_view, "tapping a row must not open the editor")
+assert(#viewers == views_before_view + 1, "tapping a row must open the read-only view")
+local viewed = viewers[#viewers]
+assert(viewed.title == "Comprar leche", "the view must carry the row title")
+assert(viewed.text:find(viewed.title, 1, true) == 1,
+    "the view body must start with the full title (the window bar truncates it)")
+assert(viewed.text:find("Status: Open", 1, true) ~= nil, "the view must show the status")
+assert(viewed.text:find("#casa", 1, true) ~= nil, "the view must show the row meta line")
+assert(viewed.text:find("Llamar a la tienda", 1, true) ~= nil, "the view must show the full note")
+
+-- A task without notes opens the same view with a placeholder, never a dead end.
+local function latest_rows()
+    local model = captured_shell.body.model.todos
+    local wanted = #(model.items or {})
+    local out = {}
+    for index = #inputs, 1, -1 do
+        if inputs[index].is_row then
+            table.insert(out, 1, inputs[index])
+            if #out == wanted then break end
+        end
+    end
+    return out, model
+end
+local current_rows, current_model = latest_rows()
+for index, item in ipairs(current_model.items or {}) do
+    if tostring(item.details or "") == "" then
+        current_rows[index]:onTapRow()
+        assert(viewers[#viewers].title == item.title, "the empty-note view must identify the task")
+        assert(viewers[#viewers].text:find("No notes.", 1, true) ~= nil,
+            "the view must render a placeholder when there are no notes")
+        break
+    end
+end
+
+-- Write path: the pencil keeps the editor and its prefill.
+icon("edit"):onTapIcon()
 assert(dialogs[#dialogs].fields[1].text == "Comprar leche", "edit modal not prefilled")
 assert(dialogs[#dialogs].fields[2].text == "casa", "tags not prefilled in modal")
 assert(dialogs[#dialogs].fields[3].text == "Llamar a la tienda", "details not prefilled in modal")
@@ -807,9 +842,11 @@ assert(writes[#writes].patch.details == "Llamar a la tienda grande", "edit must 
 assert(writes[#writes].patch.tags[1] == "casa", "rename must resend tags")
 assert(writes[#writes].patch.due_date == nil, "unchanged due date must not be resent")
 
-eye:onTapIcon()
-assert(viewers[#viewers] and viewers[#viewers].text == "Llamar a la tienda grande",
-    "eye icon must open the full note in a text viewer")
+-- After a write the row view reflects the saved note.
+local reread_rows = latest_rows()
+reread_rows[1]:onTapRow()
+assert(viewers[#viewers].text:find("Llamar a la tienda grande", 1, true) ~= nil,
+    "the view must reflect the saved note")
 
 icon("edit"):onTapIcon()
 assert(dialogs[#dialogs].fields[3].text == "Llamar a la tienda grande", "edit icon must prefill details")

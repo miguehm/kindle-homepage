@@ -372,14 +372,28 @@ if ! grep -q 'chip.label .. ": "' kindlehome.koplugin/ui/widget/tag_chips.lua; t
     echo "FAIL: filter chips must show a colon before the count"
     fail=1
 fi
-if [ ! -f kindlehome.koplugin/assets/icons/action/eye.svg ] \
+if [ -f kindlehome.koplugin/assets/icons/action/eye.svg ] \
         || [ ! -f kindlehome.koplugin/assets/icons/action/plus.svg ] \
-        || ! grep -q 'Theme.icon_file(callbacks.plugin_dir, "action", "eye")' \
+        || grep -q '"action", "eye"' \
             kindlehome.koplugin/ui/widget/todos_card.lua \
+            kindlehome.koplugin/ui/widget/shopping_card.lua \
+        || grep -q 'show_details' \
+            kindlehome.koplugin/ui/todos.lua \
+            kindlehome.koplugin/ui/shopping.lua \
+        || ! grep -q 'function() callbacks.on_view(task) end' \
+            kindlehome.koplugin/ui/widget/todos_card.lua \
+        || ! grep -q 'function() callbacks.on_view(item) end' \
+            kindlehome.koplugin/ui/widget/shopping_card.lua \
+        || ! grep -q 'callbacks.on_edit(task.id)' kindlehome.koplugin/ui/widget/todos_card.lua \
+        || ! grep -q 'callbacks.on_edit(item.id)' kindlehome.koplugin/ui/widget/shopping_card.lua \
+        || ! grep -q 'function TodosView:view_task' kindlehome.koplugin/ui/todos.lua \
+        || ! grep -q 'function ShoppingView:view_item' kindlehome.koplugin/ui/shopping.lua \
+        || ! grep -q 'No notes\.' kindlehome.koplugin/ui/todos.lua \
+        || ! grep -q 'No notes\.' kindlehome.koplugin/ui/shopping.lua \
         || ! grep -q 'Theme.icon_file(callbacks.plugin_dir, "action", "plus")' \
             kindlehome.koplugin/ui/widget/todos_card.lua \
         || ! grep -q 'HoldChip' kindlehome.koplugin/ui/widget/tag_chips.lua; then
-    echo "FAIL: TODO'S eye/plus icon assets and long-press tag Markdown opener are missing"
+    echo "FAIL: TODO'S/SHOPPING row actions (row=read-only view, pencil=editor, no per-row eye) or long-press tag Markdown opener are missing"
     fail=1
 fi
 if grep -q 'book.opened' kindlehome.koplugin/ui/widget/tag_chips.lua; then
@@ -575,6 +589,6 @@ if [ -z "$version" ] || ! grep -q "^## \[$version\]" CHANGELOG.md; then
 fi
 
 if [ "$fail" -eq 0 ]; then
-    echo "OK: plugin invariants (native scroll bodies, opaque shell, top-level repaint target, menu registration, streamed downloads, safe content root, sharp dashboard widgets, in-dashboard settings, visible pager icons, configurable Top Stories rows and persistent page, ephemeral article HTML, safe image links, todos writes, nav, refresh and details, If-Match/304/identity/pagination, minimum screen updates, viewport-fitted list pages, no cdata nil comparisons)"
+    echo "OK: plugin invariants (native scroll bodies, opaque shell, top-level repaint target, menu registration, streamed downloads, safe content root, sharp dashboard widgets, in-dashboard settings, visible pager icons, configurable Top Stories rows and persistent page, ephemeral article HTML, safe image links, todos writes, nav, refresh and row actions, If-Match/304/identity/pagination, minimum screen updates, viewport-fitted list pages, no cdata nil comparisons)"
 fi
 exit "$fail"
