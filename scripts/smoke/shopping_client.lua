@@ -340,6 +340,8 @@ assert(toggled.counts.due_soon == 1, "server due counters must be preserved")
 assert(toggled.items[1].id == "b", "pending items must sort first")
 assert(toggled.items[2].id == "a" and toggled.items[3].id == "c",
     "purchased items must sort by purchased_at descending")
+assert(toggled.items[2].purchased_at and toggled.items[2].purchased_at ~= "",
+    "a local toggle must keep a purchase timestamp for the row")
 local tag = toggled.tags[1]
 assert(tag.tag == "frescos" and tag.open == 0 and tag.purchased == 2,
     "tag counters must follow the toggle")

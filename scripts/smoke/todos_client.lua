@@ -212,6 +212,12 @@ local after_update = Todos.merge_payload(after_create, "update", {
 assert(#after_update.items == 3 and after_update.counts.done == 2
     and after_update.counts.open == 2 and after_update.counts.total == 4,
     "local update merge failed")
+local merged_new
+for _, item in ipairs(after_update.items) do
+    if item.id == "new1" then merged_new = item break end
+end
+assert(merged_new and merged_new.done_at == "2026-11-22T15:00:00Z",
+    "local merge must keep the server completion timestamp")
 local tagged = after_update.tags[1]
 assert(tagged.tag == "casa" and tagged.open == 1 and tagged.done == 1 and tagged.total == 2,
     "tag counters must follow a done flip")

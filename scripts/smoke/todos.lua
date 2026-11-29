@@ -336,7 +336,7 @@ local state_payload = {
     items = {
         { id = "a1", title = "Comprar leche", tags = { "casa" }, details = "Llamar a la tienda", due_date = today_due, done = false, revision = 1 },
         { id = "b2", title = "Pagar alquiler", tags = {}, details = "", due_date = past_due, done = false, revision = 1 },
-        { id = "c3", title = "Revisar correo", tags = { "trabajo" }, details = "", due_date = today_due, done = true, revision = 2 },
+        { id = "c3", title = "Revisar correo", tags = { "trabajo" }, details = "", due_date = today_due, done = true, done_at = "2026-11-22T15:00:00Z", revision = 2 },
     },
 }
 local applied = 0
@@ -526,6 +526,29 @@ assert(pending_model.todos.active_status == "open" and #pending_model.todos.item
 local done_model = DashboardModel.build_todos(raw_state, { task_rows = 6, status_filter = "done" })
 assert(#done_model.todos.items == 1 and done_model.todos.items[1].title == "Revisar correo",
     "done status filter failed")
+local done_row = done_model.todos.items[1]
+assert(done_row.done_at == "2026-11-22T15:00:00Z", "done_at must reach the row")
+assert(done_row.completed and #done_row.completed > 0, "done rows must expose a completion stamp")
+assert(done_row.meta:find("Done " .. done_row.completed, 1, true) == 1,
+    "done rows must lead with when they were completed: " .. tostring(done_row.meta))
+local done_24h = DashboardModel.build_todos(raw_state, {
+    task_rows = 6, status_filter = "done", clock_24h = true,
+})
+local done_12h = DashboardModel.build_todos(raw_state, {
+    task_rows = 6, status_filter = "done", clock_24h = false,
+})
+assert(done_24h.todos.items[1].completed ~= done_12h.todos.items[1].completed,
+    "the completion stamp must honour ui_clock_24h (row cache must key on it)")
+assert(pending_model.todos.items[1].meta:find("Done ", 1, true) == nil,
+    "open tasks must not show a completion stamp")
+local legacy_state = { todos = { status = "ok", payload = {
+    counts = { open = 0, done = 1, total = 1 }, tags = {},
+    items = { { id = "old1", title = "Old task", tags = {}, done = true, revision = 1 } },
+} } }
+local legacy_model = DashboardModel.build_todos(legacy_state, { task_rows = 1 })
+assert(legacy_model.todos.items[1].completed == nil
+    and legacy_model.todos.items[1].meta == "—",
+    "a done task without done_at must not invent a completion stamp")
 assert(#pending_model.todos.status_chips == 5
     and pending_model.todos.status_chips[1].value == "open"
     and pending_model.todos.status_chips[2].value == "done"
@@ -821,6 +844,11 @@ assert(viewed.text:find(viewed.title, 1, true) == 1,
 assert(viewed.text:find("Status: Open", 1, true) ~= nil, "the view must show the status")
 assert(viewed.text:find("#casa", 1, true) ~= nil, "the view must show the row meta line")
 assert(viewed.text:find("Llamar a la tienda", 1, true) ~= nil, "the view must show the full note")
+
+-- The read-only view of a completed task shows when it was completed.
+view:view_task(done_row)
+assert(viewers[#viewers].text:find(done_row.completed, 1, true) ~= nil,
+    "the view must show when the task was completed")
 
 -- A task without notes opens the same view with a placeholder, never a dead end.
 local function latest_rows()

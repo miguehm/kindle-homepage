@@ -593,7 +593,25 @@ if ! grep -q '_pagination' kindlehome.koplugin/ui/todos.lua \
     fail=1
 fi
 
-# 15) Release packaging reads the version from _meta.lua and the notes from
+# 15) Completed rows show when: one shared absolute stamp in the model, led by
+#     "Done"/"Bought" so `line_fit` never clips it first, and no date-only
+#     helper or per-row icon creeping back in.
+if ! grep -q 'function DashboardModel.format_completed_at' kindlehome.koplugin/lib/dashboard_model.lua \
+        || ! grep -q 'Done " .. completed' kindlehome.koplugin/lib/dashboard_model.lua \
+        || ! grep -q 'Bought " .. completed' kindlehome.koplugin/lib/dashboard_model.lua \
+        || ! grep -q 'use_24h' kindlehome.koplugin/lib/dashboard_model.lua; then
+    echo "FAIL: completed rows must show an absolute Done/Bought stamp honouring the 12/24h setting"
+    fail=1
+fi
+if grep -nE 'shop_day|"action", "(done|completed|bought)"' \
+        kindlehome.koplugin/lib/dashboard_model.lua \
+        kindlehome.koplugin/ui/widget/todos_card.lua \
+        kindlehome.koplugin/ui/widget/shopping_card.lua >/dev/null; then
+    echo "FAIL: completion info must stay text in the meta line, not a date-only helper or a new icon"
+    fail=1
+fi
+
+# 16) Release packaging reads the version from _meta.lua and the notes from
 #     CHANGELOG.md, so both must agree before a tag can publish.
 version=$(sed -n 's/.*version = "\([^"]*\)".*/\1/p' kindlehome.koplugin/_meta.lua | head -1)
 if [ -z "$version" ] || ! grep -q "^## \[$version\]" CHANGELOG.md; then

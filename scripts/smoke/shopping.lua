@@ -575,9 +575,19 @@ local all_model = DashboardModel.build_shopping(raw_state, { item_rows = 10, sta
 assert(#all_model.shopping.groups == 4
     and all_model.shopping.groups[4].label == "Purchased",
     "all filter must append the Purchased group last")
-assert(all_model.shopping.groups[4].items[1].meta:find("Bought 27 Nov", 1, true)
-    and all_model.shopping.groups[4].items[1].meta:find("$1.10", 1, true),
-    "purchased rows must show the amount and when they were bought")
+local purchased_row = all_model.shopping.groups[4].items[1]
+assert(purchased_row.purchased_at == "2026-11-27T10:00:00Z", "purchased_at must reach the row")
+assert(purchased_row.completed
+    and purchased_row.meta:find("Bought " .. purchased_row.completed, 1, true) == 1,
+    "purchased rows must lead with when they were bought: " .. tostring(purchased_row.meta))
+assert(purchased_row.meta:find("$1.10", 1, true), "purchased rows must keep the price")
+local purchased_24h = DashboardModel.build_shopping(raw_state, {
+    item_rows = 10, status_filter = "purchased", clock_24h = true,
+})
+assert(purchased_24h.shopping.groups[1].items[1].completed ~= purchased_row.completed,
+    "the purchase stamp must honour ui_clock_24h (row cache must key on it)")
+assert(patatas.meta:find("Bought ", 1, true) == nil,
+    "pending rows must not show a purchase stamp")
 
 local purchased_model = DashboardModel.build_shopping(raw_state, {
     item_rows = 10, status_filter = "purchased",
@@ -889,6 +899,11 @@ assert(viewed.text:find("Status: Pending", 1, true) ~= nil, "the item view must 
 assert(viewed.text:find("Aisle: #frescos", 1, true) ~= nil, "the item view must show the aisle")
 assert(viewed.text:find("2 kg", 1, true) ~= nil, "the item view must show the quantity")
 assert(viewed.text:find("Las de bolsa", 1, true) ~= nil, "the item view must show the full note")
+
+-- The read-only view of a purchased item shows when it was bought.
+view:view_item(purchased_row)
+assert(viewers[#viewers].text:find(purchased_row.completed, 1, true) ~= nil,
+    "the item view must show when it was bought")
 
 -- An item without notes opens the same view with a placeholder.
 local function latest_rows()
