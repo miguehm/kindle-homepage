@@ -560,20 +560,31 @@ function ShoppingView:delete_item(id)
     UIManager:show(confirm)
 end
 
-function ShoppingView:show_details(id)
-    local item = self:get_item(id)
-    if not item then
+-- Read-only view opened by tapping a row. Always renders something: the full
+-- title (the window title bar truncates long ones), status, aisle (pending
+-- items), the same meta line the row shows and the full note (or "No notes.").
+-- Editing stays behind the pencil icon.
+function ShoppingView:view_item(row)
+    if type(row) ~= "table" or not row.id then
         self:show_notice(Messages.for_kind("not_found"))
         return
     end
-    local details = tostring(item.details or "")
-    if details == "" then
-        self:show_notice(Messages.for_kind("shopping_no_details"))
-        return
+    local title = tostring(row.title or "")
+    if title == "" then title = _("Item") end
+    local lines = { title, "" }
+    table.insert(lines, row.purchased and _("Status: Purchased") or _("Status: Pending"))
+    if not row.purchased then
+        local group = tostring(row.group_label or "")
+        if group ~= "" then table.insert(lines, string.format(_("Aisle: %s"), group)) end
     end
+    local meta = tostring(row.meta or "")
+    if meta ~= "" then table.insert(lines, meta) end
+    table.insert(lines, "")
+    local details = tostring(row.details or "")
+    table.insert(lines, details ~= "" and details or _("No notes."))
     UIManager:show(TextViewer:new{
-        title = item.title or _("Item note"),
-        text = details,
+        title = title,
+        text = table.concat(lines, "\n"),
     })
 end
 
@@ -781,7 +792,6 @@ function ShoppingView:handle_link(uri)
     if cmd == "toggle" and arg ~= "" then self:toggle_item(arg); return true end
     if cmd == "edit" and arg ~= "" then self:edit_item(arg); return true end
     if cmd == "delete" and arg ~= "" then self:delete_item(arg); return true end
-    if cmd == "details" and arg ~= "" then self:show_details(arg); return true end
     if cmd == "tag" and arg ~= "" then self:set_tag_filter(arg); return true end
     if cmd == "status" and arg ~= "" then self:set_status_filter(arg); return true end
 
@@ -928,7 +938,7 @@ function ShoppingView:_body_callbacks(parent)
         on_toggle = function(id) self:handle_link("kh:shopping:toggle:" .. id) end,
         on_edit = function(id) self:handle_link("kh:shopping:edit:" .. id) end,
         on_delete = function(id) self:handle_link("kh:shopping:delete:" .. id) end,
-        on_details = function(id) self:show_details(id) end,
+        on_view = function(row) self:view_item(row) end,
         on_tag = function(tag) self:handle_link("kh:shopping:tag:" .. tag) end,
         on_status = function(status) self:handle_link("kh:shopping:status:" .. status) end,
         on_nav = function(name) self:handle_link("kh:nav:" .. name) end,

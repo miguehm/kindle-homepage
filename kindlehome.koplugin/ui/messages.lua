@@ -44,7 +44,6 @@ local MAP = {
     todos_invalid_field = "Invalid task field. Check the value and try again.",
     todos_details_saved = "Task details saved.",
     todos_details_invalid = "Details must be at most 1000 bytes.",
-    todos_no_details = "No details for this task.",
     todos_unavailable = "TODO'S unavailable.",
     shopping_unavailable = "SHOPPING unavailable.",
     shopping_empty = "No items yet. Add one with +.",
@@ -67,7 +66,6 @@ local MAP = {
     shopping_invalid_price = "Price must be between 0 and 1,000,000.",
     shopping_invalid_details = "Details must be at most 1000 bytes.",
     shopping_no_changes = "No changes.",
-    shopping_no_details = "No details for this item.",
     settings_unavailable = "Open Kindle Home settings from the dashboard gear.",
     path_unwritable = "Folder saved, but it could not be created. Check the path and permissions.",
 }

@@ -5,7 +5,9 @@
 -- hnmd 1.9.0 removed the shopping Markdown document, so the aisle grouping it
 -- used to provide lives here: pending items keep the server order under
 -- "#<primary tag>" headers, untagged items go last and purchased items form
--- their own "Purchased" group. Every control is a 48dp touch slot.
+-- their own "Purchased" group. Every control is a 48dp touch slot: the
+-- checkbox, the row body (read-only view), edit and delete. The row is the
+-- read path, so there is no per-row "details" icon.
 local Geom = require("ui/geometry")
 local FrameContainer = require("ui/widget/container/framecontainer")
 local HorizontalGroup = require("ui/widget/horizontalgroup")
@@ -102,15 +104,12 @@ local function build_item_row(item, config, content_w, callbacks)
         show_parent = show_parent,
         on_tap = function() callbacks.on_toggle(item.id) end,
     }
-    local eye_file = plugin_dir and Theme.icon_file(plugin_dir, "action", "eye") or nil
-    local eye = icon(config, eye_file, "notice-info", glyph,
-        function() callbacks.on_details(item.id) end, show_parent)
     local edit = icon(config, plugin_dir and Theme.icon_file(plugin_dir, "action", "edit") or nil,
         "edit", glyph, function() callbacks.on_edit(item.id) end, show_parent)
     local delete = icon(config, plugin_dir and Theme.icon_file(plugin_dir, "action", "delete") or nil,
         "close", glyph, function() callbacks.on_delete(item.id) end, show_parent)
 
-    local text_w = math.max(1, content_w - check:getSize().w - eye:getSize().w
+    local text_w = math.max(1, content_w - check:getSize().w
         - edit:getSize().w - delete:getSize().w)
     local body = VerticalGroup:new{ align = "left" }
     table.insert(body, DesignText.box_lines(item.title, text_w, config, "headline_sm", true,
@@ -131,9 +130,8 @@ local function build_item_row(item, config, content_w, callbacks)
     table.insert(row, TapRow:new{
         content_group = content,
         show_parent = show_parent,
-        on_tap = item.id and function() callbacks.on_edit(item.id) end or nil,
+        on_tap = item.id and function() callbacks.on_view(item) end or nil,
     })
-    table.insert(row, eye)
     table.insert(row, edit)
     table.insert(row, delete)
     return row

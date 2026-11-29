@@ -587,25 +587,28 @@ function TodosView:set_status_filter(status)
     end
 end
 
-function TodosView:show_details(id)
-    local task = self:get_task(id)
-    if not task then
+-- Read-only view opened by tapping a row. Unlike the old note-only viewer it
+-- always renders something: the full title (the window title bar truncates
+-- long ones), status, the same meta line the row shows and the full note (or
+-- "No notes."). Editing stays behind the pencil icon.
+function TodosView:view_task(row)
+    if type(row) ~= "table" or not row.id then
         self:show_notice(Messages.for_kind("not_found"))
         return
     end
-    local details = tostring(task.details or "")
-    if details == "" then
-        self:show_notice(Messages.for_kind("todos_no_details", "No details for this task."))
-        return
-    end
+    local title = tostring(row.title or "")
+    if title == "" then title = _("Task") end
+    local lines = { title, "" }
+    table.insert(lines, row.done and _("Status: Done") or _("Status: Open"))
+    local meta = tostring(row.meta or "")
+    if meta ~= "" and meta ~= "—" then table.insert(lines, meta) end
+    table.insert(lines, "")
+    local details = tostring(row.details or "")
+    table.insert(lines, details ~= "" and details or _("No notes."))
     UIManager:show(TextViewer:new{
-        title = task.title or _("Task details"),
-        text = details,
+        title = title,
+        text = table.concat(lines, "\n"),
     })
-end
-
-function TodosView:edit_details(id)
-    self:rename_task(id)
 end
 
 function TodosView:handle_link(uri)
@@ -647,7 +650,6 @@ function TodosView:handle_link(uri)
     if cmd == "toggle" and arg ~= "" then self:toggle_task(arg); return true end
     if cmd == "rename" and arg ~= "" then self:rename_task(arg); return true end
     if cmd == "delete" and arg ~= "" then self:delete_task(arg); return true end
-    if cmd == "details" and arg ~= "" then self:edit_details(arg); return true end
     if cmd == "tag" and arg ~= "" then self:set_tag_filter(arg); return true end
     if cmd == "status" and arg ~= "" then self:set_status_filter(arg); return true end
     if cmd == "tagdoc" and arg ~= "" then self:open_tag(arg); return true end
@@ -793,10 +795,9 @@ function TodosView:_body_callbacks(parent)
         on_refresh = function() self:handle_link("kh:refresh") end,
         on_add = function() self:handle_link("kh:todos:add") end,
         on_toggle = function(id) self:handle_link("kh:todos:toggle:" .. id) end,
-        on_rename = function(id) self:handle_link("kh:todos:rename:" .. id) end,
         on_delete = function(id) self:handle_link("kh:todos:delete:" .. id) end,
-        on_details = function(id) self:show_details(id) end,
-        on_edit_details = function(id) self:handle_link("kh:todos:details:" .. id) end,
+        on_view = function(row) self:view_task(row) end,
+        on_edit = function(id) self:handle_link("kh:todos:rename:" .. id) end,
         on_tag = function(tag) self:handle_link("kh:todos:tag:" .. tag) end,
         on_status = function(status) self:handle_link("kh:todos:status:" .. status) end,
         on_tag_doc = function(tag) self:handle_link("kh:todos:tagdoc:" .. tag) end,

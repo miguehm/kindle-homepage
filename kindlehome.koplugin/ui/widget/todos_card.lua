@@ -3,8 +3,9 @@
 -- line, task rows and the shared bottom-anchored pager.
 --
 -- Every control is a 48dp touch slot: the checkbox, the row body (opens the
--- editor), details (eye), edit and delete. Rows invert while their action
--- runs (press_feedback.lua).
+-- read-only view), edit and delete. There is no per-row "details" icon: the
+-- row itself is the read path, so the pencil stays the only way into the
+-- editor. Rows invert while their action runs (press_feedback.lua).
 local Geom = require("ui/geometry")
 local FrameContainer = require("ui/widget/container/framecontainer")
 local HorizontalGroup = require("ui/widget/horizontalgroup")
@@ -98,15 +99,12 @@ local function build_task_row(task, config, content_w, callbacks)
         show_parent = show_parent,
         on_tap = function() callbacks.on_toggle(task.id) end,
     }
-    local eye_file = plugin_dir and Theme.icon_file(callbacks.plugin_dir, "action", "eye") or nil
-    local eye = icon(config, eye_file, "notice-info", glyph,
-        function() callbacks.on_details(task.id) end, show_parent)
     local edit = icon(config, plugin_dir and Theme.icon_file(plugin_dir, "action", "edit") or nil,
-        "edit", glyph, function() callbacks.on_edit_details(task.id) end, show_parent)
+        "edit", glyph, function() callbacks.on_edit(task.id) end, show_parent)
     local delete = icon(config, plugin_dir and Theme.icon_file(plugin_dir, "action", "delete") or nil,
         "close", glyph, function() callbacks.on_delete(task.id) end, show_parent)
 
-    local text_w = math.max(1, content_w - check:getSize().w - eye:getSize().w
+    local text_w = math.max(1, content_w - check:getSize().w
         - edit:getSize().w - delete:getSize().w)
     local body = VerticalGroup:new{ align = "left" }
     table.insert(body, DesignText.box_lines(task.title, text_w, config, "headline_sm", true,
@@ -127,9 +125,8 @@ local function build_task_row(task, config, content_w, callbacks)
     table.insert(row, TapRow:new{
         content_group = content,
         show_parent = show_parent,
-        on_tap = task.id and function() callbacks.on_rename(task.id) end or nil,
+        on_tap = task.id and function() callbacks.on_view(task) end or nil,
     })
-    table.insert(row, eye)
     table.insert(row, edit)
     table.insert(row, delete)
     return row
