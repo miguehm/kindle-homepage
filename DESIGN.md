@@ -166,6 +166,8 @@ Rows are measured on the longest titles of the feed and titles are capped at two
 
 The SHOPPING card keeps the same anatomy and adds the hierarchy the server-side Markdown document used to provide: pending items are grouped under inverted-weight `#aisle` headers (first tag), untagged items close the pending list, and purchased items form a final `Purchased` section in muted type. A single muted line under the card clock carries the server totals (`4 open · ~$56.00 MXN · 1 unpriced`); the `~` appears only while some pending items have no price. Group headers repeat when a group continues on the next page, so no page starts with an unlabelled row. The card header holds the inverted `BUY` badge, refresh, add and a `⋯` overflow control for the bulk actions.
 
+Completed tasks and purchased items lead their muted meta line with when they were completed (`Done 27 Nov, 14:00` / `Bought 27 Nov, 10:00`), in the device's local time and with the configured 12/24-hour clock. The year is included only when it differs from the current one, and the stamp goes first so the single clipped line never drops it on a narrow screen. The read-only row view reuses the same meta line.
+
 Every touch target is at least 48dp on both axes: icons are drawn at 20–32dp and centered in that slot. Filter chips are the exception (about 32dp tall, wrapping in rows), and their whole frame is tappable.
 
 ## Elevation & Depth

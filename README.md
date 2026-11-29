@@ -120,11 +120,12 @@ and storage. Advanced users can edit the settings file KOReader writes at
   and the number of unpriced items in the card header. Prices are shown as
   `$24.00` per row and `~$56.00 MXN` in the totals line; the currency is always
   read from the server response and never sent in writes. The checkbox marks an
-  item purchased (`PATCH` with `If-Match`), a row tap edits it, and the `⋯`
-  action offers *Mark all open as purchased* (idempotent bulk checkout),
-  *Add several items…* (one per line) and *Clear purchased*. Chips filter by
-  status (**Open / Purchased / All / Due soon / Overdue**) and by aisle,
-  showing the server counters.
+  item purchased (`PATCH` with `If-Match`), a row tap opens its read-only view
+  and the pencil edits it, and the `⋯` action offers *Mark all open as
+  purchased* (idempotent bulk checkout), *Add several items…* (one per line) and
+  *Clear purchased*. Purchased rows lead with when they were bought
+  (`Bought 27 Nov, 10:00`). Chips filter by status (**Open / Purchased / All /
+  Due soon / Overdue**) and by aisle, showing the server counters.
 
 ### Troubleshooting
 
@@ -148,22 +149,23 @@ and storage. Advanced users can edit the settings file KOReader writes at
   URL fetch are not supported.
 - **Todo's** reads `/todos` from hnmd and supports adding, toggling, editing
   and deleting tasks. The task list
-  has five status chips (**Pendientes / Terminadas / Todas / Por vencer /
-  Vencidas**, active by default **Pendientes**) combined with tag chips
-  (**Sin filtro / #tag / Sin etiqueta**); each chip shows its count after a
-  colon (e.g. `Pendientes: 5`). A long press on a tag chip opens its Markdown in
-  the native reader. Writes need a valid API key and server-side write
-  permissions. The modal has four fields (Task, Tags, Details, Due date); tags
-  and the due date are optional. The due date accepts an exact `YYYY-MM-DD` or
-  can be filled with the **Today / Tomorrow / +1 week** presets and KOReader's
-  native date picker (**Pick…** / **Clear**). Deadlines are shown as
-  `Vence: DD-MM-YYYY` in the row. The **Por vencer** horizon is set in Ajustes →
-  TODO'S → *Due soon window (days)* (default 3, range 1–30). Editing a task or
-  clearing its details never erases its tags. The timezone can be set in Ajustes
-  → TODO'S → *TODO'S timezone*; leave it empty to follow the server (UTC by
-  default). **Task writes require hnmd 1.5.0** (`If-Match`); older servers still
-  serve reads. The TASKS card header has a two-arrow refresh button and the card
-  fills the available height.
+  has five status chips (**Open / Done / All / Due soon / Overdue**, active by
+  default **Open**) combined with tag chips (**No filter / #tag / Untagged**);
+  each chip shows its count after a colon (e.g. `Open: 5`). A long press on a
+  tag chip opens its Markdown in the native reader. Writes need a valid API key
+  and server-side write permissions. The modal has four fields (Task, Tags,
+  Details, Due date); tags and the due date are optional. The due date accepts
+  an exact `YYYY-MM-DD` or can be filled with the **Today / Tomorrow / +1 week**
+  presets and KOReader's native date picker (**Pick…** / **Clear**). Rows show
+  `Due 27 Nov 2026`, and completed tasks lead with `Done 27 Nov, 14:00` (year
+  only when it differs) in the device's local time and the configured 12/24-hour
+  clock. The **Due soon** horizon is set in Settings → TODO'S → *Due soon window
+  (days)* (default 3, range 1–30). Editing a task or clearing its details never
+  erases its tags. The timezone can be set in Settings → TODO'S → *TODO'S
+  timezone*; leave it empty to follow the server (UTC by default). **Task writes
+  require hnmd 1.5.0** (`If-Match`); older servers still serve reads. The TASKS
+  card header has a two-arrow refresh button and the card fills the available
+  height.
 - Full internationalization and a screensaver/userpatch integration are not
   implemented.
 - The API key is stored as local plaintext by KOReader's settings system; it

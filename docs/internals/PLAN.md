@@ -1188,3 +1188,38 @@ Crear una tarea mientras se mira un tag filtrado costaba volver a teclear el tag
 | `./scripts/smoke_ui.sh` | PASS | `todos.lua`: crear con `#casa` filtra → campo Tags `casa` y *Task* vacío; `__untagged__` → vacío; «No filter» → vacío. `shopping.lua`: con `#frescos` → `frescos` y nombre/cantidad/precio vacíos; `__untagged__` y «No filter» → vacío. Ambos bajo `luajit` |
 
 Pendiente en PW5: crear tarea con `#dev` y comprobar que aparece en la lista filtrada sin teclear el tag; lo mismo en shopping con `#frescos`; escalas S–XL y `crash.log` sin `Error when loading`.
+
+## 21) Fase 53 — sello de finalización en TODO'S y SHOPPING (release 2.25.0)
+
+### Motivo y causa raíz
+
+hnmd rellena `done_at` y `purchased_at` con la hora del servidor en todos los caminos de escritura (`internal/api/todo_write.go`, `internal/api/shopping_write.go`, `store.UpdateManyPurchased`), y el cliente ya normalizaba ambos campos (`lib/todos.lua`, `lib/shopping.lua`). La lista, sin embargo, no los pintaba: `todo_row` solo mostraba tags y vencimiento, y `item_row` reducía `purchased_at` al día (`shop_day` → `Bought 27 Nov`). La vista de solo lectura reutiliza `row.meta`, así que tampoco tenía la hora.
+
+### Decisiones
+
+- **Un único formateador** en `lib/dashboard_model.lua`: `format_completed_at(iso, opts, now)` → `27 Nov, 14:00` (o `27 Nov 2025, 14:00` si el año no es el actual). Usa `parse_time` para convertir el RFC3339 UTC a hora local, `MONTHS` para el mes (el locale C del Kindle puede no ser inglés) y `fmt_clock` para respetar `ui_clock_24h`.
+- **El sello encabeza la meta** en filas completadas (`Done … · #tag · Due …`, `Bought … · 4 · $1.10`): `line_fit` recorta por la derecha y el dato nuevo no debe ser el primero que desaparece en pantallas estrechas o escalas grandes.
+- **Hora absoluta**, no relativa: las vistas no tienen tick de reloj, así que «2 h ago» quedaría obsoleto hasta el siguiente refresco y obligaría a repintar la tarjeta cada minuto.
+- **Sin tokens nuevos**: misma línea `label_md` en `muted`; sin icono, color ni segunda línea.
+- **Sin dato, sin sello**: `done_at`/`purchased_at` nulos (filas anteriores a que el backend los rellenara) o un ISO inválido no inventan fecha; `updated_at` no se usa como sustituto porque no es la hora de finalización.
+- Los caches de filas (`todo_rows_cache`, `shop_rows_cache`) añaden `use_24h` a la clave: sin eso, cambiar 12/24 h en Ajustes reutilizaría filas con la hora vieja.
+- **La vista de solo lectura no cambia**: ya pinta `row.meta` completo, con el sello dentro.
+
+### Desviaciones registradas
+
+- Se descartó la edad relativa («Done 2 h ago») por el coste de refresco y porque quedaría congelada hasta el siguiente refresco.
+- Se descartó una segunda línea `label_sm` solo para completadas: cambia la altura de fila y obliga a re-empaquetar las páginas de la Fase 50.
+- Se mantiene el vencimiento en filas hechas (`Due …`): la vista de solo lectura lo reutiliza y no hay un campo aparte. Si en PW5 resulta ruidoso, una fase posterior puede omitirlo solo en la fila.
+- El sello se pinta en hora local del dispositivo, igual que el reloj del hero y los presets de vencimiento; el plugin ya asume que el reloj del Kindle coincide con la zona configurada.
+- `shop_day` desaparece: era el único consumidor de la fecha sin hora y quedaría como código muerto.
+
+### Verificación (2026-11-29, Linux dev, `luac5.1` / `lua5.1` / `luajit`)
+
+| Gate | Resultado | Evidencia |
+| --- | --- | --- |
+| `./scripts/check_lua51.sh` | PASS | `OK: all kindlehome.koplugin Lua files parse as Lua 5.1 (luac5.1)` |
+| `./scripts/check_invariants.sh` | PASS | Guard «completion stamps»: `format_completed_at` en el modelo, `Done " .. completed`/`Bought " .. completed` en las filas, `use_24h` en los caches, y ausencia de `shop_day` o de iconos `done/completed/bought` |
+| `./scripts/smoke_ui.sh` | PASS | 30 smokes. Nuevo `completion_time.lua`: 12 h (`15 Jun, 2:05 PM`) y 24 h (`15 Jun, 14:05`), año solo si difiere, offsets RFC3339 y valores vacíos o inválidos. `todos.lua`: la fila hecha empieza por `Done`, `done_at` llega a la fila, 12/24 h cambia el sello (clave de cache), la fila abierta no lleva sello, una tarea hecha sin `done_at` no inventa fecha y la vista lo muestra. `shopping.lua`: la fila comprada empieza por `Bought`, conserva el precio, 12/24 h cambia el sello, el pendiente no lo lleva y la vista lo muestra. `todos_client.lua`/`shopping_client.lua`: el merge conserva `done_at` y el toggle genera `purchased_at` |
+| Simulación de zonas (UTC, America/Mexico_City, Europe/Madrid, Asia/Tokyo, Pacific/Kiritimati) | PASS | `Done 22 Nov, 3:00 PM` (UTC) → `9:00 AM` (México) → `4:00 PM` (Madrid) → `23 Nov, 12:00 AM` (Tokio); una finalización de 2024 conserva el año |
+
+Pendiente en PW5: lista con hechas y compradas a escalas S–XL y apaisado; 12 h y 24 h; tarea antigua sin `done_at`; comprobar que el número de filas por página no cambia (el sello no altera la altura) y `crash.log` sin `Error when loading`.

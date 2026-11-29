@@ -1,5 +1,21 @@
 # Changelog
 
+## [2.25.0] - 2026-11-29
+
+### Added
+- **TODO'S and SHOPPING rows show when a task was completed or an item was
+  bought.** Done tasks lead their muted meta line with `Done 27 Nov, 14:00`
+  and purchased items with `Bought 27 Nov, 10:00`, taken from the server's
+  `done_at`/`purchased_at`. The read-only view shows the same line.
+- The stamp uses the device's local time and the configured 12/24-hour clock;
+  the year appears only when it differs from the current one. Rows from before
+  the server started filling the field keep their previous meta line instead of
+  inventing a date.
+
+### Changed
+- Purchased rows put the purchase stamp before quantity and price, so the
+  single clipped meta line never drops it first on a narrow screen.
+
 ## [2.24.0] - 2026-11-29
 
 ### Changed
