@@ -1016,3 +1016,55 @@ Pendiente en PW5: escalas S–XL y apaisado; 100+ tareas; `logger` con tiempos d
 - **Corrección:** comprobar el color por veracidad (`if self.background then`).
 - **Prevención:** `scripts/smoke/blitbuffer_stub.lua` crea colores cdata con el mismo contrato `__eq` bajo LuaJIT; `smoke_ui.sh` repite los smoke del dashboard y de TODO'S con `luajit` (verificado: fallan con el bug reintroducido, pasan con la corrección). `check_invariants.sh` rechaza `color/background/fgcolor ~= nil` y `== nil`.
 - **Revisión de APIs contra KOReader v2026.07.1 real** (`/usr/lib/koreader/frontend`): existen `height_overflow_show_ellipsis`/`height_adjust` (TextBoxWidget), `truncate_with_ellipsis` (TextWidget), `UIManager:getTopmostVisibleWidget/unschedule/forceRePaint`, `Input.setClipboardText`, `radio`/`help_text` en TouchMenu. `HtmlBoxWidget:getLinkByPosition` espera coordenadas relativas y el widget ya sigue los enlaces antes que el pager, así que se eliminó la comprobación propia de enlaces.
+
+## 17) Fases 45–49 — pestaña SHOPPING (release 2.21.0, hnmd 1.9.0)
+
+Estado: **repo PASS (2026-11-28)**; matriz en Kindle PW5 pendiente.
+
+### Contexto y decisiones
+
+La pestaña 3 era un placeholder (`store`, «Coming soon»). El usuario pide sustituirla por **SHOPPING** con listas de compras. El contrato de hnmd subió a **1.9.0** durante el diseño y retiró `/shopping.md`, `/shopping/tags/{tag}.md` y `/shopping/top`: el módulo es **JSON-only** y la agrupación por pasillo pasa a ser responsabilidad del cliente.
+
+Decisiones cerradas con el usuario:
+- **Paridad de escritura con TODO'S**: alta idempotente, edición, borrado, marcar/desmarcar comprado, checkout masivo, alta masiva y vaciado de comprados.
+- **Editor de 5 campos** (Item, `Qty unit`, `Price total`, Tags, Due date) + diálogo **Note…** para `details`, para que el teclado no tape el formulario.
+- **Sin documentos Markdown**: además de no aportar valor frente a la lista nativa, 1.9.0 elimina las rutas. La vista es la única representación.
+
+Decisiones técnicas:
+- Se pinta desde `GET /shopping?status=all&limit=500&offset=N&due_days&tz` con paginación acotada (3×500) y dedupe por `id`; `counts`, `totals` y `tags` son globales del servidor.
+- **Agrupación en la tarjeta**: pendientes por tag primario con cabeceras `#tag`, `Untagged` al final y `Purchased` (orden `purchased_at` desc, filas atenuadas). Un grupo que continúa en la página siguiente repite cabecera.
+- **Filas medidas sobre todos los ítems** (no solo los filtrados) para que cambiar de filtro no relaje el layout, igual que F36; `worst_case` mide `page_size` ítems en `page_size` grupos.
+- `untagged` no viene en `/shopping`; se deriva de la ventana cacheada (exacto en la práctica: el store limita a 1000 ítems y se piden hasta 3×500). Se evita una segunda petición; `/shopping/tags` queda documentado como fuente autoritativa si hiciera falta.
+- Merge local determinista tras escribir: `counts` (open/purchased/total), contadores por tag y **totals** (precios), porque no dependen del reloj; `due_soon`/`overdue` se dejan del servidor y el refresco diferido los sustituye. Mismo patrón que F31/F35.
+- `price_minor = ""` se envía como **JSON null** para borrar el precio (`0` es un precio válido); `unit`/`due_date` se borran con `""`. `POST` con `id` de cliente (`lib/id.lua`) y `PATCH`/`DELETE` con `If-Match: "revision"`; las masivas no lo llevan.
+- `shopping_timezone` y `shopping_due_soon_days` son propios (no reutilizan los de TODO'S) para que los contadores del servidor y la clasificación local coincidan.
+- **Moneda:** hnmd 1.9.0 fija `MXN` y elimina `SHOPPING_CURRENCY`; los `price_minor` existentes se reinterpretan como centavos mexicanos sin conversión. El cliente pinta `$24.00` por fila y `~$56.00 MXN` en totales, toma la moneda siempre de la respuesta (`totals.currency`), exige un ISO de 3 letras en el índice y **nunca** envía `currency` en create/update/bulk (`additionalProperties: false`). `price_minor` se valida como entero en cliente y tests.
+- **Migración de caché monetaria:** el payload guarda `currency_mode = "server"`; `ShoppingState.load` elimina (`Cache:remove`) cualquier caché sin ese marcador o cuya moneda no cuadre con `totals.currency`, y refresca. Sin red, la vista queda no disponible antes que mostrar importes con símbolo equivocado.
+
+### Fases
+
+- [x] **45 — Cliente y estado.** `lib/id.lua` (extraído de `lib/todos.lua`), `lib/shopping.lua` (índice, CRUD, bulk, checkout por lotes de 200, clear, normalización, merge, parseo de cantidad/precio), `lib/shopping_state.lua` (`shopping.json`, ETag/304, TTL, stale, disabled), config (`shopping_enabled`, `_ttl_minutes`, `_due_soon_days`, `_timezone`), mensajes. Smokes `shopping_client.lua` y `shopping_state.lua`.
+- [x] **46 — Modelo y tarjeta.** `DashboardModel.build_shopping` (grupos, chips de estado y pasillo, `totals_line`, pager, worst case), `ui/widget/shopping_card.lua` (badge `BUY`, refresco/`+`/`⋯`, cabeceras de pasillo, filas con checkbox/nota/editar/borrar, `apply_fill`), `ui/shopping_body.lua`.
+- [x] **47 — Vista y navegación.** `ui/shopping.lua`, `main.lua` (`getShopping`, `onKindlehomeShowShopping`, acción Dispatcher, `nav`/`refresh`/`close`, alias `kh:nav:store`), `bottom_nav.lua`, iconos `nav/shopping*.svg` (renombrados desde `store`) y `action/more.svg`. `lib/status.lua` compartido por las tres vistas.
+- [x] **48 — Escrituras.** Alta, edición por diff, borrado con confirmación, toggle con `If-Match`, `⋯` → checkout/alta masiva/vaciado (con `ConfirmBox`), errores centralizados, conflicto → invalidar + refrescar, refresco diferido tras escribir.
+- [x] **49 — Gates, docs y release.** Guards nuevos en `check_invariants.sh` (incluye guard negativo de rutas retiradas y del placeholder `store`), smokes registrados en `smoke_ui.sh` (también en `luajit`), README/CHANGELOG/DESIGN/AGENTS/PLAN, `_meta.lua` 2.21.0 y zip.
+
+### Desviaciones registradas (2026-11-28)
+
+- La decisión de F16 («la pestaña STORE se queda como está») queda **superada** por la petición del usuario; no se reescribe el histórico de §16.
+- **Sin `shopping_include_tags`**: en compras los pasillos son la agrupación principal; ocultarlos dejaría una lista plana sin utilidad. TODO'S conserva su toggle.
+- El Markdown de compras planificado en el primer borrador del plan (v1) se descarta: el contrato 1.9.0 publicó su retirada antes de implementar. El cliente no llama a `/shopping/top` en ningún caso.
+- `follow next_offset` no revalida cada página con ETag (solo la primera, como TODO'S); el `ETag` del índice corresponde al cuerpo final tras paginar y truncar, así que pedirlo por página no aporta.
+- El alta masiva se expone como «Add several items…» (una línea por ítem) en el menú `⋯`, en lugar de un modal distinto, para no añadir un formulario paralelo.
+- `Shopping.format_due`/`format_day` viven en `lib/dashboard_model.lua` (`format_due` ya existía allí): el modelo no puede requerir el cliente HTTP sin arrastrar `rapidjson`/`socket` a los smokes.
+- Los buffers de compra no escriben nada en la carpeta de contenido: solo `cache/kindlehome/shopping.json`.
+
+### Verificación (2026-11-28, Linux dev, `luac5.1` / `lua5.1` / `luajit`)
+
+| Gate | Resultado | Evidencia |
+| --- | --- | --- |
+| `./scripts/check_lua51.sh` | PASS | `OK: all kindlehome.koplugin Lua files parse as Lua 5.1 (luac5.1)` |
+| `./scripts/check_invariants.sh` | PASS | Guards nuevos: wiring SHOPPING, pestaña sin `store`, iconos, guard negativo de rutas Markdown retiradas, vista sin cadena de documentos |
+| `./scripts/smoke_ui.sh` | PASS | 28 smokes. Nuevos: `shopping_client.lua` (URL, 304, paginación/dedupe/cap, CRUD, validación sin red, bulk 100/200, moneda MXN, ausencia de `currency` en escrituras, `price_minor` entero, merge), `shopping_state.lua` (cache, ETag/304, descarte de caché con moneda heredada, stale, disabled) y `shopping.lua` (modelo con grupos `#frescos`/`#limpieza`/`Untagged`/`Purchased`, totales `$ … MXN`, chips, editor de 5 campos + nota, escrituras, `⋯`, cambio de pestaña sin `full`); `shopping.lua` también bajo `luajit` |
+
+Pendiente en PW5: escalas S–XL y apaisado con grupos; 100+ ítems y páginas con cabecera repetida; teclado del editor de 5 campos y del diálogo de nota; checkout >200 y vaciado; `412` real entre dos dispositivos; `crash.log` sin `Error when loading`.

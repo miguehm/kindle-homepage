@@ -20,6 +20,9 @@ Articles are saved as Markdown and read offline in KOReader's native reader.
   reader (selection, annotations, progress, dictionary, night mode).
 - Cache-first with stale fallback; timeouts, byte caps and typed errors for
   unreliable WiFi.
+- **TODO'S** (tasks) and **SHOPPING** (shopping list) tabs with native
+  checkboxes, aisle grouping, due dates, prices and totals in the server
+  currency (fixed `MXN` since hnmd 1.9.0), filter chips and full CRUD.
 - Dashboard built from native widgets that fit one screen, with a native
   scroll container only as a measured last resort.
 
@@ -47,9 +50,10 @@ plugins directory and restart KOReader.
 ## Configuration
 
 Everything is configurable from the gear button in the dashboard, which opens
-a native full-screen settings menu: Weather, Hacker News, Interface, Refresh
-and network, and Paths and storage. Advanced users can edit the settings file
-KOReader writes at `<settings dir>/kindlehome.lua` while KOReader is closed.
+a native full-screen settings menu: Weather, Hacker News (with Account &
+server), TODO'S, SHOPPING, Sections, Interface, Refresh and network, and Paths
+and storage. Advanced users can edit the settings file KOReader writes at
+`<settings dir>/kindlehome.lua` while KOReader is closed.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
@@ -57,6 +61,10 @@ KOReader writes at `<settings dir>/kindlehome.lua` while KOReader is closed.
 | `hnmd_api_key` | empty | Bearer token; masked in the UI, never logged |
 | `hnmd_max_items` | `10` | Items requested from `/v1/top` (1–20) |
 | `todos_timezone` | empty | IANA name sent as `tz` for TODO'S; empty uses the server's `TODO_TIMEZONE` (UTC) |
+| `shopping_enabled` | `true` | Enable the SHOPPING tab |
+| `shopping_timezone` | empty | IANA name sent as `tz` for SHOPPING; empty uses the server's `SHOPPING_TIMEZONE` (UTC) |
+| `shopping_ttl_minutes`, `shopping_due_soon_days` | `5`, `3` | SHOPPING refresh interval and "due soon" window (1–30 days) |
+| `todos_include_tags`, `todos_ttl_minutes`, `todos_due_soon_days` | `true`, `5`, `3` | TODO'S chips, refresh interval and "due soon" window |
 | `hn_items_per_page` | `4` | Preferred Top Stories rows (1–10, degrades to fit) |
 | `weather_enabled`, `hnmd_enabled` | `true` | Enable each section |
 | `weather_lat`, `weather_lon`, `weather_place_name` | unset | Weather location |
@@ -78,6 +86,12 @@ KOReader writes at `<settings dir>/kindlehome.lua` while KOReader is closed.
 - Cache: `<DataDir>/cache/kindlehome/*.json`, with a versioned envelope.
   Corrupt or incompatible cache is quarantined and regenerated. The current
   Top Stories page lives in `ui_state.json` in the same folder.
+- The shopping list is **JSON-only**: since hnmd 1.9.0 there is no shopping
+  Markdown document, so nothing is written to the content folder. The list
+  lives in `cache/kindlehome/shopping.json` and the card groups it by aisle.
+  The cache records that its amounts were produced by the server
+  (`currency_mode = "server"`); an older cache without that marker, or with a
+  different currency, is dropped and refetched instead of being shown.
 
 ## Usage
 
@@ -100,6 +114,17 @@ KOReader writes at `<settings dir>/kindlehome.lua` while KOReader is closed.
 - Task writes always send `If-Match` with the stored revision. If another device
   changed the task, the list is refreshed and you are asked to repeat the
   action; the plugin never silently overwrites it.
+- **SHOPPING** renders `GET /v1/shopping` natively (no Markdown document):
+  pending items are grouped by their first tag (the aisle), untagged items go
+  last and purchased items form a `Purchased` section, with the pending total
+  and the number of unpriced items in the card header. Prices are shown as
+  `$24.00` per row and `~$56.00 MXN` in the totals line; the currency is always
+  read from the server response and never sent in writes. The checkbox marks an
+  item purchased (`PATCH` with `If-Match`), a row tap edits it, and the `⋯`
+  action offers *Mark all open as purchased* (idempotent bulk checkout),
+  *Add several items…* (one per line) and *Clear purchased*. Chips filter by
+  status (**Open / Purchased / All / Due soon / Overdue**) and by aisle,
+  showing the server counters.
 
 ### Troubleshooting
 
@@ -109,6 +134,9 @@ KOReader writes at `<settings dir>/kindlehome.lua` while KOReader is closed.
 | `401` from hnmd | Check the API key in settings; there is no automatic retry on `401`. |
 | `503`, offline, timeout, `too_large` | Cached content is used when available; retry later. |
 | "Task changed elsewhere" | Another device edited the task. The list was refreshed; repeat the action. |
+| "Item changed elsewhere" | The same, for a shopping item: the list was refreshed, repeat the action. |
+| Shopping writes return `403` | The server disables them; configure `API_KEYS` or `SHOPPING_ALLOW_INSECURE_WRITES=true` in hnmd. |
+| Prices changed after upgrading hnmd to 1.9.0 | The server now treats every `price_minor` as Mexican centavos (no conversion). The plugin drops the old currency cache and shows the values from the next `/shopping` response. |
 | "Showing the first tasks" | More than three pages of tasks exist. The server's counts stay authoritative; refresh after reducing the list. |
 | No article body | hnmd may not have extracted it yet (`no_content`/`warming_up`). A link card is opened; `404` means the server has no body. |
 | Corrupted cache | Removed automatically and regenerated on the next fetch. |
@@ -118,8 +146,8 @@ KOReader writes at `<settings dir>/kindlehome.lua` while KOReader is closed.
 
 - Hacker News content comes only from hnmd; RSS/Atom and arbitrary external
   URL fetch are not supported.
-- The **Store** tab-bar entry is a placeholder. **Todo's** reads `/todos` from
-  hnmd and supports adding, toggling, editing and deleting tasks. The task list
+- **Todo's** reads `/todos` from hnmd and supports adding, toggling, editing
+  and deleting tasks. The task list
   has five status chips (**Pendientes / Terminadas / Todas / Por vencer /
   Vencidas**, active by default **Pendientes**) combined with tag chips
   (**Sin filtro / #tag / Sin etiqueta**); each chip shows its count after a
@@ -149,7 +177,8 @@ kindlehome.koplugin/   plugin loaded by KOReader
 ├── lib/                              config, cache, HTTP, refresh, hnmd,
 │                                     weather, paths and Markdown rendering
 ├── ui/                               dashboard, article view, menus and
-│                                     native widget components
+│                                     native widget components (dashboard,
+│                                     TODO'S and SHOPPING)
 └── assets/icons/                     monochrome SVG icons
 scripts/                              Lua 5.1 syntax, invariant and smoke gates
 docs/internals/                       archived development plan and review

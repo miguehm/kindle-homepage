@@ -1,5 +1,58 @@
 # Changelog
 
+## [2.21.0] - 2026-11-28
+
+### Added
+- **SHOPPING tab.** Replaces the STORE placeholder with the shopping list from
+  hnmd: native checkboxes, one `#aisle` header per primary tag, an `Untagged`
+  group, a `Purchased` section and the server's pending total
+  (`4 open · ~€5.60 · 1 unpriced`). Status chips (Open / Purchased / All /
+  Due soon / Overdue) and aisle chips show the server counters and filter
+  locally, with a `Page N of M` pager and the same measured-row layout as
+  TODO'S.
+- **Full write support.** Add (idempotent `POST` with a client id), edit
+  (diff-based `PATCH` with `If-Match`), delete (confirm + `If-Match`), mark
+  purchased from the checkbox, `⋯` actions for *Mark all open as purchased*
+  (idempotent bulk checkout in batches of 200), *Add several items…* (one per
+  line, `POST /shopping/items/bulk`) and *Clear purchased*
+  (`DELETE /shopping/purchased`).
+- **Item editor.** Five fields (Item, `Qty unit`, `Price total`, Tags, Due
+  date) plus a **Note…** dialog for the free-form note, the shared
+  Today/Tomorrow/+1 week/native-picker due presets, and local validation of
+  quantities (0.001–9999, 3 decimals), units and prices (`2,40` → 240 minor
+  units; the empty field clears the price with a JSON `null`).
+- **SHOPPING settings** (Settings → SHOPPING): enable/disable, update interval,
+  due-soon window (1–30 days) and IANA timezone (empty = server).
+- **Dispatcher action** `kindlehome_show_shopping`, for gestures and Profiles.
+- **Shopping cache** at `cache/kindlehome/shopping.json` with the standard
+  versioned envelope, ETag/`304` revalidation, TTL and stale fallback. Nothing
+  is written to the content folder: hnmd 1.9.0 retired the shopping Markdown.
+
+### Changed
+- The third tab is **SHOPPING** (`shopping`); older `kh:nav:store` links are
+  still accepted as an alias.
+- Clock, battery and network strings come from the shared `lib/status.lua`, and
+  id generation for idempotent creates from `lib/id.lua` (TODO'S included).
+- Shopping uses its own `shopping_timezone` and `shopping_due_soon_days` so the
+  server's `due_soon`/`overdue` counters and the local classification agree.
+
+### Notes
+- Requires hnmd 1.8.0 or newer. The JSON fields are unchanged in 1.9.0, so the
+  same client works against 1.8.0; the retired `/shopping.md`,
+  `/shopping/tags/{tag}.md` and `/shopping/top` routes are never requested.
+- **Currency is read-only and fixed by the server (`MXN` since 1.9.0).** Rows
+  show `$24.00` and the totals line `~$56.00 MXN`; `price_minor` is always sent
+  as an integer number of cents and `currency` is never included in create or
+  update bodies. A cached payload written before the `currency_mode = "server"`
+  marker (or with another currency) is discarded and refetched, because hnmd
+  1.9.0 reinterprets stored `price_minor` values as Mexican centavos without
+  conversion.
+- A stale revision (`412`), a missing precondition (`428`) or a local item
+  without a revision refreshes the list and asks to repeat the action; the
+  plugin never silently overwrites another device's change.
+- Offline, the last cached list is shown with a notice; writes fail with an
+  actionable message and never touch the cache.
+
 ## [2.20.1] - 2026-11-27
 
 ### Fixed

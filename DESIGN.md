@@ -164,6 +164,8 @@ Top Stories is sized by the space it occupies, not by its current row count. Row
 
 Rows are measured on the longest titles of the feed and titles are capped at two lines, so the row count is the same on every page and paging never moves the pager. Freshness appears once, as an absolute time (`Updated 10:40`) in the Top Stories header; while an explicit refresh runs it becomes an inverted `Updating…` badge. The clock/weather card shows the clock, date and device status on the left and a compact weather summary on the right; it is the only region repainted when the clock ticks each minute. Both cards share one pager: `Page N of M` with inverted prev/next buttons whose whole 48dp square is tappable, and a horizontal swipe pages the list.
 
+The SHOPPING card keeps the same anatomy and adds the hierarchy the server-side Markdown document used to provide: pending items are grouped under inverted-weight `#aisle` headers (first tag), untagged items close the pending list, and purchased items form a final `Purchased` section in muted type. A single muted line under the card clock carries the server totals (`4 open · ~$56.00 MXN · 1 unpriced`); the `~` appears only while some pending items have no price. Group headers repeat when a group continues on the next page, so no page starts with an unlabelled row. The card header holds the inverted `BUY` badge, refresh, add and a `⋯` overflow control for the bulk actions.
+
 Every touch target is at least 48dp on both axes: icons are drawn at 20–32dp and centered in that slot. Filter chips are the exception (about 32dp tall, wrapping in rows), and their whole frame is tappable.
 
 ## Elevation & Depth

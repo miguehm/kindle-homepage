@@ -34,6 +34,15 @@ Scope: `kindlehome.koplugin/` (KOReader plugin, Kindle e-ink target). Desktop KO
 - Parse the unified JSON error shape; map `field`/`error` to messages in `ui/messages.lua`. Never log the API key or error payloads that may contain it.
 - `todos_timezone` is an IANA pass-through to `tz` (empty = server default). Validate syntactically; the server returns `400 field: tz` for a name it does not know.
 
+## Shopping (hnmd contract 1.9.0, JSON-only)
+- The backend retired `/shopping.md`, `/shopping/tags/{tag}.md` and `/shopping/top` in 1.9.0. The plugin renders the list from `GET /shopping` and must never request those routes or write shopping documents to the content folder.
+- Aisle grouping is a client responsibility: pending items keep the server order under `#<primary tag>` headers, untagged items go last and purchased items form a `Purchased` section sorted by `purchased_at` descending.
+- Individual `PATCH`/`DELETE` of `/shopping/items/{id}` require `If-Match` with the stored `revision`; the same `412`/`428`/`missing_revision` handling as tasks applies. The bulk operations (`POST/PATCH /shopping/items/bulk`, `DELETE /shopping/purchased`) are idempotent and must not send `If-Match`.
+- `price_minor` is the line total in the server currency's minor unit and must always be an integer (`2400`, not `24.00`); clearing it requires an explicit JSON `null` (`rapidjson.null`), not `0`. `unit`/`due_date` clear with `""`.
+- The currency is fixed by the server (`MXN` since 1.9.0): read it from `totals.currency`/`item.currency` and never send it in create/update bodies (`additionalProperties: false` rejects it). Render rows as `$24.00` and the totals line as `~$56.00 MXN`; never default to `EUR`.
+- Shopping cache payloads carry `currency_mode = "server"`. A cached payload without that marker (or with a currency inconsistent with `totals.currency`) is removed and refetched; never display amounts from a pre-migration cache.
+- `GET /shopping` and `/shopping/tags` revalidate with `If-None-Match`; a `304` keeps `cache/kindlehome/shopping.json` and only refreshes its age. `shopping_timezone` is the IANA `tz` pass-through (empty = server default) and `shopping_due_soon_days` controls the `due_soon` window.
+
 ## Quality
 - No dead code; no silent broad exception swallowing that hides corruption/state bugs.
 - Keep UI messages brief/actionable (no stack traces to end users). Prefer centralized mapping in `ui/messages.lua` for user-facing states/errors.
