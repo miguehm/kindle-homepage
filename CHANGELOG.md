@@ -1,5 +1,26 @@
 # Changelog
 
+## [2.22.0] - 2026-11-29
+
+### Changed
+- **TODO'S and SHOPPING fill their cards with items.** Pages are now packed by
+  real height instead of a fixed row count: each page starts where the previous
+  one ended and grows until the next row (with its `details` and, in shopping,
+  its aisle header) no longer fits. A page with short titles shows more rows
+  than one with notes, and the leftover is always smaller than one row.
+- A list that fits on a single page now shows every item at once, without a
+  pager and without splitting on the pager height.
+- The page breaks are cached per layout (viewport, scale, filters, data and a
+  row digest), so page turns, clock ticks and unchanged refreshes cost no
+  measurement. A page turn swaps only the card.
+
+### Fixed
+- **Blank space under the last row.** `2.21.0` measured the worst-case rows of
+  the filter and left up to a full row empty on every page (for example 4 rows
+  on a page where 5 fit, or `Page 2 of 3` for nine tasks). Nothing is inserted
+  between rows: the only filler is the single block that keeps the pager
+  bottom-anchored.
+
 ## [2.21.0] - 2026-11-28
 
 ### Added

@@ -1068,3 +1068,49 @@ Decisiones técnicas:
 | `./scripts/smoke_ui.sh` | PASS | 28 smokes. Nuevos: `shopping_client.lua` (URL, 304, paginación/dedupe/cap, CRUD, validación sin red, bulk 100/200, moneda MXN, ausencia de `currency` en escrituras, `price_minor` entero, merge), `shopping_state.lua` (cache, ETag/304, descarte de caché con moneda heredada, stale, disabled) y `shopping.lua` (modelo con grupos `#frescos`/`#limpieza`/`Untagged`/`Purchased`, totales `$ … MXN`, chips, editor de 5 campos + nota, escrituras, `⋯`, cambio de pestaña sin `full`); `shopping.lua` también bajo `luajit` |
 
 Pendiente en PW5: escalas S–XL y apaisado con grupos; 100+ ítems y páginas con cabecera repetida; teclado del editor de 5 campos y del diálogo de nota; checkout >200 y vaciado; `412` real entre dos dispositivos; `crash.log` sin `Error when loading`.
+
+## 18) Fase 50 — páginas empaquetadas por altura en TODO'S y SHOPPING
+
+### Motivo y causa raíz
+
+Reporte (capturas PW5, `2.21.0`): las listas de TODO'S y SHOPPING dejan un hueco bajo la última fila, reduciendo los ítems por página. Con `#kindlehome` (9 tareas) el pager decía `Page 2 of 3` con 4 filas: cabía una quinta. En shopping, 11 ítems abiertos daban `Page 1 of 3` con 4 ítems y 3 cabeceras.
+
+La causa era una cadena de decisiones, no un problema de estilos:
+
+1. `DEFAULT_ROWS = 6` actuaba como **techo**: `MAX_ROWS = 10` solo se usaba para clampear `preferred` (que ya valía 6), así que era una constante muerta.
+2. La búsqueda de ajuste era **solo descendente**: se medía `preferred` y, solo si no cabía, se probaba `1..preferred-1`. Nunca se probaba crecer.
+3. El probe medía el **peor caso del filtro**: la fila más alta (con `details`) y, en shopping, hasta una cabecera por fila. Una sola fila alta fijaba el conteo de todas las páginas, aunque la página real tuviera filas cortas.
+4. `apply_fill` absorbía el sobrante con un `VerticalSpan` en blanco antes del pager: el hueco visible.
+
+Alturas reales por fila (escala 1.0, `theme.lua`): 48 dp (slot táctil, título de 1 línea), 65 dp (título de 2 líneas) y 105 dp (con `details`).
+
+### Decisiones
+
+- Nuevo `lib/render/list_fit.lua`, sin dependencias (lo requieren los cuerpos y el modelo): `PREFERRED_ROWS = 6`, `HARD_CAP = 24`, `DASHBOARD_CAP = 10`, `ceiling()` (cota geométrica con el slot de 48 dp), `paginate()` (empaquetado por cursor) y `page_at()`.
+- **Empaquetado por altura real**: cada página empieza en un cursor y el cuerpo mide la tarjeta con las filas que esa página va a pintar (título, `details` y cabeceras de pasillo reales), creciendo hasta que la siguiente fila ya no cabe. El sobrante queda siempre por debajo de una fila.
+- La primera comprobación es «¿cabe toda la lista en una página?»: una lista corta se muestra entera y sin pager, en vez de partirse por el alto del pager.
+- `preferred` es un punto de partida, nunca un techo. `ceiling = min(HARD_CAP, budget / min_row_h, visible_count)`.
+- Las páginas se encadenan por cursor (`breaks = { {offset, count}, … }`) y el pager usa `M = #breaks`. Se cachean por layout key (viewport, escala, filtros, datos y `rows_digest`), así que girar página, el tick del reloj o un refresco sin cambios de geometría no re-miden.
+- `rows_digest`: hash barato de `#title`, `#detail_preview`, `has_details` y `group_key` de las filas filtradas. Invalida el layout si se edita un título sin cambiar `longest`.
+- `apply_fill` vuelve a ser **un único relleno antes del divisor/pager**: no se inserta nada entre filas. La altura total de la tarjeta no cambia, así que `replace_section` sigue funcionando en los giros de página.
+- `lib/dashboard_model.lua` acepta `task_offset`/`todos_pages` y `item_offset`/`shopping_pages`; el cuerpo es dueño del cursor. Se elimina el probe `worst_case` de TODO/SHOPPING y el `group_budget`/`__probe__` sintético.
+- Las filas formateadas se cachean por tabla de estado (claves débiles) para que los múltiples probes de un layout no reformateen todo el store; el cache muere con el `last_state` que reemplaza la vista en cada refresco.
+- El dashboard conserva su comportamiento documentado (preferred 4 como techo, degrada a 1 antes de hacer scroll).
+
+### Desviaciones registradas
+
+- **Cambio de comportamiento:** un cambio de filtro ya no permuta secciones sin reconstruir el cuerpo; ahora reconstruye el cuerpo una vez dentro del mismo Shell (refresco regional `"ui"`, nunca `"full"`). Es necesario para re-empaquetar con el filtro activo. Smokes de TODO'S y SHOPPING actualizados.
+- **Se descartó el reparto entre filas** de la primera iteración de esta fase: con una lista corta (3 tareas) metía ~266 px de hueco tras cada fila. El usuario pidió no tocar el espaciado entre ítems y, en su lugar, meter más ítems; de ahí el empaquetado por cursor.
+- `ListFit.DASHBOARD_CAP` sustituye al `10` local de `ui/dashboard_body.lua` y al clamp del modelo; el crecimiento no se aplica a Top Stories.
+- **Coste:** empaquetar mide ~2 veces por página (la anterior como estimación) y una comprobación inicial de página única. En 100 ítems son ~22 medidas, cacheadas por layout; el cache de filas evita reformatear el store en cada medida. Medir en PW5; si molesta, se puede cambiar la medición por suma de alturas de fila.
+
+### Verificación (2026-11-29, Linux dev, `luac5.1` / `lua5.1` / `luajit`)
+
+| Gate | Resultado | Evidencia |
+| --- | --- | --- |
+| `./scripts/check_lua51.sh` | PASS | `OK: all kindlehome.koplugin Lua files parse as Lua 5.1 (luac5.1)` |
+| `./scripts/check_invariants.sh` | PASS | Guard «list pages packed by real height»: `ListFit.paginate/page_at/ceiling` en ambos cuerpos, `model_window`, `task_offset`/`item_offset`, `rows_digest`, `_pagination`, sin `full_page`/`slot.container` en las tarjetas |
+| `./scripts/smoke_ui.sh` | PASS | `list_fit.lua`: 20 filas de 48 dp → 10/página; 9 de 105 dp → 4/4/1; mixto 3×105+17×48 → 6/10; lista corta en una página; `nil` si una fila no cabe. `todos.lua`/`shopping.lua`: la página crece a 10/9 filas, los breaks son contiguos, el giro de página reutiliza el cache (`probes == 0`) y repinta solo la tarjeta, y `apply_fill` inserta un único bloque de 54 px. Ambos bajo `luajit` |
+| Simulación con alturas reales (viewport 813 dp, 484 dp de lista) | PASS | 20 títulos de 1 línea: 10/página; 2 líneas: 4/página; mixto 3×105 + 17×48: 6 en la primera página y 10 en las siguientes (antes 5 en todas) |
+
+Pendiente en PW5: comprobar con `#kindlehome` (9) y shopping (11) que entra la fila que falta; escalas 0.85/1.0/1.6 y apaisado; listas de 100+ ítems y coste del primer empaquetado; `crash.log` sin `Error when loading`.
