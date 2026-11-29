@@ -11,6 +11,7 @@ local ArticleStore = require("lib/article_store")
 local DashboardModel = require("lib/dashboard_model")
 local Hnmd = require("lib/hnmd")
 local Logger = require("lib/logger")
+local ListFit = require("lib/render/list_fit")
 local UiSignature = require("lib/ui_signature")
 local Messages = require("ui/messages")
 local Status = require("lib/status")
@@ -690,27 +691,31 @@ function TodosView:_shell_close()
     end
 end
 
--- Model for the current state. `rows` is the row count the body chose (nil
--- before the first layout); `worst_case` asks for the layout probe rows.
-function TodosView:_build_model(rows, worst_case)
+-- Model for the current state. `rows` is the row count the body packed for the
+-- current page (nil before the first layout); `offset` is its 0-based cursor in
+-- the filtered list and `pages` the packed page count. Without them the model
+-- falls back to the fixed page_size grid used by the smokes.
+function TodosView:_build_model(rows, offset, page, pages)
     local clock_24h = self.config and self.config:get("ui_clock_24h") == true
     return DashboardModel.build_todos(self.last_state, {
         now = os.time(),
         clock_24h = clock_24h,
         task_rows = rows,
-        todos_page = self.todos_page,
+        task_offset = offset,
+        todos_page = page or self.todos_page,
+        todos_pages = pages,
         tag_filter = self.tag_filter,
         status_filter = self.status_filter,
         due_days = self.config and self.config:get("todos_due_soon_days") or nil,
         use_local = due_uses_local(self.config),
         show_tags = (not self.config) or self.config:get("todos_include_tags") ~= false,
-        worst_case = worst_case,
     })
 end
 
 -- As with the dashboard, signatures cover the painted (formatted) model per
--- section, so unchanged refreshes cost no screen update and a page turn or a
--- filter change repaints only the sections it touches.
+-- section, so unchanged refreshes cost no screen update and a page turn swaps
+-- only the card. A filter change also changes the fitted row count, so it
+-- rebuilds the body once in place (regional "ui" refresh, never "full").
 function TodosView:_section_signatures(model)
     local todos = model.todos or {}
     local card = {}
@@ -721,8 +726,11 @@ function TodosView:_section_signatures(model)
         hint = model.hint or "",
         filters = UiSignature.of({ tags = todos.tags, status = todos.status_chips }),
         card = UiSignature.of(card),
-        layout = table.concat({ todos.total or 0, todos.longest or 0, todos.message and 1 or 0,
-            todos.truncated and 1 or 0, todos.partial and 1 or 0 }, ":"),
+        layout = table.concat({ todos.total or 0, todos.visible_count or 0,
+            todos.longest or 0, todos.rows_digest or 0,
+            todos.active_tag or "", todos.active_status or "",
+            todos.message and 1 or 0, todos.truncated and 1 or 0,
+            todos.partial and 1 or 0 }, ":"),
         nav = UiSignature.of(model.nav),
     }
 end
@@ -776,7 +784,12 @@ function TodosView:_body_callbacks(parent)
     return {
         show_parent = parent,
         plugin_dir = self.plugin_dir,
-        model_for = function(rows, worst_case) return self:_build_model(rows, worst_case) end,
+        page = self.todos_page,
+        pagination = self._pagination,
+        model_for = function(rows) return self:_build_model(rows) end,
+        model_window = function(offset, count, page, pages)
+            return self:_build_model(count, offset, page, pages)
+        end,
         on_refresh = function() self:handle_link("kh:refresh") end,
         on_add = function() self:handle_link("kh:todos:add") end,
         on_toggle = function(id) self:handle_link("kh:todos:toggle:" .. id) end,
@@ -821,6 +834,8 @@ function TodosView:_update_sections(model, sections)
         regions[#regions + 1] = region
     end
     body.model = model
+    body.rows = model.todos and #model.todos.items or 0
+    body.page_number = model.todos and model.todos.page or 1
     self.model = model
     if #regions > 0 then self.widget:update_regions(regions) end
     return true
@@ -846,9 +861,8 @@ function TodosView:_shell_options()
         end,
         body_factory = function(width, height, parent)
             local callbacks = self:_body_callbacks(parent)
-            callbacks.layout = self._layout
             local body = TodosBody.build(self.model, self.config, width, height, callbacks)
-            self._layout = body.layout
+            self._pagination = body.pagination
             self._rows = body.rows
             self.model = body.model or self.model
             return body
@@ -856,11 +870,29 @@ function TodosView:_shell_options()
     }
 end
 
+-- Model for the requested page: the packed cursor when the body has already
+-- measured this layout, else a provisional fixed-grid slice that the first
+-- body build will replace with the real packing.
+function TodosView:_model_for_page(page)
+    local pagination = self._pagination
+    local breaks = pagination and pagination.breaks
+    if breaks and #breaks > 0 then
+        local entry, clamped = ListFit.page_at(breaks, page)
+        if entry then
+            return self:_build_model(entry.count, entry.offset, clamped, #breaks)
+        end
+    end
+    return self:_build_model(self._rows)
+end
+
 function TodosView:show(opts)
     opts = opts or {}
     self:_state_for_show(opts)
-    if opts.force_full then self._layout = nil end
-    local model = self:_build_model(self._rows)
+    if opts.force_full then
+        self._pagination = nil
+        self._rows = nil
+    end
+    local model = self:_model_for_page(self.todos_page)
     local sections = self:_section_signatures(model)
     local signature = self:_signature(sections)
 

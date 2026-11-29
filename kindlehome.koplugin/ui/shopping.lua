@@ -17,6 +17,7 @@ local _ = require("gettext")
 
 local DashboardModel = require("lib/dashboard_model")
 local Logger = require("lib/logger")
+local ListFit = require("lib/render/list_fit")
 local Messages = require("ui/messages")
 local Refresh = require("lib/refresh")
 local Shopping = require("lib/shopping")
@@ -823,26 +824,30 @@ function ShoppingView:_shell_close()
     end
 end
 
--- Model for the current state. `rows` is the item count the body chose (nil
--- before the first layout); `worst_case` asks for the layout probe rows.
-function ShoppingView:_build_model(rows, worst_case)
+-- Model for the current state. `rows` is the item count the body packed for
+-- the current page (nil before the first layout); `offset` is its 0-based
+-- cursor in the filtered list and `pages` the packed page count. Without them
+-- the model falls back to the fixed page_size grid used by the smokes.
+function ShoppingView:_build_model(rows, offset, page, pages)
     local clock_24h = self.config and self.config:get("ui_clock_24h") == true
     return DashboardModel.build_shopping(self.last_state, {
         now = os.time(),
         clock_24h = clock_24h,
         item_rows = rows,
-        shopping_page = self.shopping_page,
+        item_offset = offset,
+        shopping_page = page or self.shopping_page,
+        shopping_pages = pages,
         tag_filter = self.tag_filter,
         status_filter = self.status_filter,
         due_days = self.config and self.config:get("shopping_due_soon_days") or nil,
         use_local = due_uses_local(self.config),
-        worst_case = worst_case,
     })
 end
 
 -- As with the dashboard and TODO'S, signatures cover the painted (formatted)
 -- model per section, so unchanged refreshes cost no screen update and a page
--- turn or a filter change repaints only the sections it touches.
+-- turn swaps only the card. A filter change also changes the fitted row count,
+-- so it rebuilds the body once in place (regional "ui" refresh, never "full").
 function ShoppingView:_section_signatures(model)
     local shopping = model.shopping or {}
     local card = {}
@@ -853,7 +858,9 @@ function ShoppingView:_section_signatures(model)
         hint = model.hint or "",
         filters = UiSignature.of({ tags = shopping.tags, status = shopping.status_chips }),
         card = UiSignature.of(card),
-        layout = table.concat({ shopping.total or 0, shopping.longest or 0,
+        layout = table.concat({ shopping.total or 0, shopping.visible_count or 0,
+            shopping.longest or 0, shopping.rows_digest or 0,
+            shopping.active_tag or "", shopping.active_status or "",
             shopping.message and 1 or 0, shopping.truncated and 1 or 0,
             shopping.partial and 1 or 0 }, ":"),
         nav = UiSignature.of(model.nav),
@@ -909,7 +916,12 @@ function ShoppingView:_body_callbacks(parent)
     return {
         show_parent = parent,
         plugin_dir = self.plugin_dir,
-        model_for = function(rows, worst_case) return self:_build_model(rows, worst_case) end,
+        page = self.shopping_page,
+        pagination = self._pagination,
+        model_for = function(rows) return self:_build_model(rows) end,
+        model_window = function(offset, count, page, pages)
+            return self:_build_model(count, offset, page, pages)
+        end,
         on_refresh = function() self:handle_link("kh:refresh") end,
         on_add = function() self:handle_link("kh:shopping:add") end,
         on_more = function() self:handle_link("kh:shopping:actions") end,
@@ -953,6 +965,14 @@ function ShoppingView:_update_sections(model, sections)
         regions[#regions + 1] = region
     end
     body.model = model
+    if model.shopping then
+        local page_items = 0
+        for _, group in ipairs(model.shopping.groups or {}) do
+            page_items = page_items + #(group.items or {})
+        end
+        body.rows = page_items
+        body.page_number = model.shopping.page or 1
+    end
     self.model = model
     if #regions > 0 then self.widget:update_regions(regions) end
     return true
@@ -978,9 +998,8 @@ function ShoppingView:_shell_options()
         end,
         body_factory = function(width, height, parent)
             local callbacks = self:_body_callbacks(parent)
-            callbacks.layout = self._layout
             local body = ShoppingBody.build(self.model, self.config, width, height, callbacks)
-            self._layout = body.layout
+            self._pagination = body.pagination
             self._rows = body.rows
             self.model = body.model or self.model
             return body
@@ -988,11 +1007,29 @@ function ShoppingView:_shell_options()
     }
 end
 
+-- Model for the requested page: the packed cursor when the body has already
+-- measured this layout, else a provisional fixed-grid slice that the first
+-- body build will replace with the real packing.
+function ShoppingView:_model_for_page(page)
+    local pagination = self._pagination
+    local breaks = pagination and pagination.breaks
+    if breaks and #breaks > 0 then
+        local entry, clamped = ListFit.page_at(breaks, page)
+        if entry then
+            return self:_build_model(entry.count, entry.offset, clamped, #breaks)
+        end
+    end
+    return self:_build_model(self._rows)
+end
+
 function ShoppingView:show(opts)
     opts = opts or {}
     self:_state_for_show(opts)
-    if opts.force_full then self._layout = nil end
-    local model = self:_build_model(self._rows)
+    if opts.force_full then
+        self._pagination = nil
+        self._rows = nil
+    end
+    local model = self:_model_for_page(self.shopping_page)
     local sections = self:_section_signatures(model)
     local signature = self:_signature(sections)
 

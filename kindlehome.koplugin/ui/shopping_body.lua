@@ -1,10 +1,16 @@
 -- SPDX-License-Identifier: MIT
 -- SHOPPING body: optional hint, filter chips (status + aisle) and the SHOPPING
 -- card with the bottom nav fixed below. Same cost model as the dashboard and
--- TODO'S: chips are built once per body, only the card is rebuilt while
--- fitting rows, rows are measured on the longest items across every filter,
--- the chosen row count is cached by layout key, and page turns or filter
--- changes swap only the sections that changed.
+-- TODO'S: chips are built once per body and only the card is rebuilt while
+-- packing.
+--
+-- Pages are packed by real height: the body starts at a cursor, measures the
+-- card with the rows that page will actually paint (including the real aisle
+-- headers) and grows until the next row no longer fits. A page with short
+-- titles or few aisles therefore shows more items than one with `details` or
+-- many headers, and the leftover is always smaller than one row. The breaks
+-- are cached by layout key, so page turns, clock ticks and refreshes that do
+-- not change the geometry cost no measurement.
 local Geom = require("ui/geometry")
 local HorizontalGroup = require("ui/widget/horizontalgroup")
 local HorizontalSpan = require("ui/widget/horizontalspan")
@@ -14,6 +20,7 @@ local VerticalGroup = require("ui/widget/verticalgroup")
 local VerticalSpan = require("ui/widget/verticalspan")
 
 local Theme = require("lib/render/theme")
+local ListFit = require("lib/render/list_fit")
 local BodyWrapper = require("ui/widget/body_wrapper")
 local DesignText = require("ui/widget/design_text")
 local NoticeBox = require("ui/widget/notice_box")
@@ -22,9 +29,6 @@ local TagChips = require("ui/widget/tag_chips")
 local ShoppingCard = require("ui/widget/shopping_card")
 
 local ShoppingBody = {}
-
-local DEFAULT_ROWS = 6
-local MAX_ROWS = 10
 
 local function free(widget)
     if widget and type(widget.free) == "function" then widget:free() end
@@ -82,15 +86,27 @@ local function assemble(fixed, card, config)
     return root
 end
 
+-- Everything that can change which rows fit a page. Equal keys reuse the
+-- cached breaks without measuring.
 local function layout_key(model, config, viewport_h, content_w, fixed)
     local shopping = model.shopping or {}
     local fixed_h = 0
     for _, section in ipairs(fixed) do fixed_h = fixed_h + section.widget:getSize().h end
     return table.concat({
         viewport_h, content_w, Theme.scale(config), fixed_h, #fixed,
-        shopping.total or 0, shopping.longest or 0,
+        shopping.total or 0, shopping.visible_count or 0, shopping.longest or 0,
+        shopping.rows_digest or 0,
+        shopping.active_tag or "", shopping.active_status or "",
         shopping.message and 1 or 0, shopping.truncated and 1 or 0, shopping.partial and 1 or 0,
     }, ":")
+end
+
+-- Height available to the card: the viewport minus the nav, the fixed sections
+-- and the section gaps that `assemble` inserts before each of them.
+local function card_budget(viewport_h, fixed, config)
+    local fixed_h = 0
+    for _, section in ipairs(fixed) do fixed_h = fixed_h + section.widget:getSize().h end
+    return viewport_h - fixed_h - #fixed * Theme.px(config, "section_gap")
 end
 
 function ShoppingBody.build(model, config, width, height, callbacks)
@@ -107,77 +123,87 @@ function ShoppingBody.build(model, config, width, height, callbacks)
     local bar = ScrollableContainer:getScrollbarWidth()
     local margin = Theme.margin(config)
     local content_w = math.max(1, width - 2 * margin)
-    local preferred = DEFAULT_ROWS
-    if preferred > MAX_ROWS then preferred = MAX_ROWS end
+    local preferred = ListFit.PREFERRED_ROWS
     local fixed = build_fixed(model, config, content_w, callbacks)
     local key = layout_key(model, config, viewport_h, content_w, fixed)
+    local total = tonumber(model.shopping and model.shopping.visible_count) or 0
+    local budget_h = card_budget(viewport_h, fixed, config)
+    -- The shortest possible row is the 48dp touch slot, so this bounds the
+    -- search without measuring; `measure` decides what actually fits. The
+    -- filtered item count is a second, exact bound: no page can show more.
+    local ceiling = ListFit.ceiling(budget_h, Theme.hit_size(config))
+    if total > 0 and total < ceiling then ceiling = total end
+    if preferred > ceiling then preferred = ceiling end
+    if preferred < 1 then preferred = 1 end
 
-    local function model_for(rows, worst_case)
+    local function window_model(offset, count, page, pages)
+        if type(callbacks.model_window) == "function" then
+            return callbacks.model_window(offset, count, page, pages) or model
+        end
         if type(callbacks.model_for) == "function" then
-            return callbacks.model_for(rows, worst_case) or model
+            return callbacks.model_for(count) or model
         end
         return model
     end
 
     local probes = 0
-    local function measure(rows)
+    local function measure(offset, count)
         probes = probes + 1
-        local measured_card = ShoppingBody.build_card(model_for(rows, true), config, content_w, callbacks)
-        local fits = assemble(fixed, measured_card, config):getSize().h <= viewport_h
-        free(measured_card)
-        return { rows = rows, fits = fits }
+        -- A page that does not hold every remaining row will show the pager,
+        -- so charge its height during the measurement too.
+        local pages = (total > count) and 2 or 1
+        local measured = window_model(offset, count, 1, pages)
+        local card = ShoppingBody.build_card(measured, config, content_w, callbacks)
+        local fits = card ~= nil and card:getSize().h <= budget_h
+        free(card)
+        return fits
     end
 
-    local cached = callbacks.layout
-    local chosen
-    if cached and cached.key == key and cached.rows then
-        chosen = { rows = cached.rows, fits = true }
-    elseif not model.shopping then
-        chosen = { rows = preferred, fits = true }
+    local cached = callbacks.pagination
+    local pages
+    if cached and cached.key == key and cached.breaks then
+        pages = cached.breaks
+    elseif total == 0 then
+        pages = {}
     else
-        chosen = measure(preferred)
-        if not chosen.fits then
-            local best_fit = nil
-            local lo, hi = 1, preferred - 1
-            while lo <= hi do
-                local mid = math.floor((lo + hi) / 2)
-                local probe = measure(mid)
-                if probe.fits then
-                    best_fit = probe
-                    lo = mid + 1
-                else
-                    hi = mid - 1
-                end
-            end
-            chosen = best_fit
-        end
+        pages = ListFit.paginate(measure, total, preferred, ceiling)
     end
 
-    local scroll, filler, viewport, root, card, chosen_model, rows
-    if not chosen then
+    local scroll, filler, viewport, root, card, chosen_model, page, rows
+    if not pages then
+        -- Even one row is taller than the card: keep the native scroll fallback.
         content_w = math.max(1, width - bar - 2 * margin)
         rows = 1
-        chosen_model = model_for(rows)
+        chosen_model = (type(callbacks.model_for) == "function")
+            and callbacks.model_for(rows) or model
+        page = chosen_model.shopping and chosen_model.shopping.page or 1
         for _, section in ipairs(fixed) do free(section.widget) end
         fixed = build_fixed(chosen_model, config, content_w, callbacks)
         card = ShoppingBody.build_card(chosen_model, config, content_w, callbacks)
         root = assemble(fixed, card, config)
     else
-        rows = chosen.rows
-        chosen_model = model_for(rows)
+        local entry
+        entry, page = ListFit.page_at(pages, callbacks.page or 1)
+        if entry then
+            rows = entry.count
+            chosen_model = window_model(entry.offset, entry.count, page, #pages)
+        else
+            rows = 0
+            page = 1
+            chosen_model = window_model(0, 0, page, 0)
+        end
         card = ShoppingBody.build_card(chosen_model, config, content_w, callbacks)
         root = assemble(fixed, card, config)
-        local extra = viewport_h - root:getSize().h
-        if card and extra > 0 then
-            ShoppingCard.apply_fill(card, card:getSize().h + extra)
+        if card then
+            ShoppingCard.apply_fill(card, budget_h)
             if root.resetLayout then root:resetLayout() end
         end
     end
-    local page = LeftContainer:new{ dimen = Geom:new{ w = content_w, h = root:getSize().h }, root }
+    local page_widget = LeftContainer:new{ dimen = Geom:new{ w = content_w, h = root:getSize().h }, root }
     local row = HorizontalGroup:new{ align = "top" }
     table.insert(row, HorizontalSpan:new{ width = Theme.margin(config) })
-    table.insert(row, page)
-    if not chosen then
+    table.insert(row, page_widget)
+    if not pages then
         scroll = ScrollableContainer:new{
             dimen = Geom:new{ w = width, h = viewport_h },
             row,
@@ -202,15 +228,17 @@ function ShoppingBody.build(model, config, width, height, callbacks)
     body.viewport = viewport
     body.filler = filler
     body.nav = nav
-    body.page = page
+    body.page = page_widget
     body.root = root
     body.card = card
     body.model = chosen_model
-    body.rows = rows
+    body.rows = rows or 0
+    body.page_number = page or 1
+    body.pages = pages and #pages or 0
     body.probes = probes
     body.content_width = content_w
     body.fits = scroll == nil
-    body.layout = body.fits and { key = key, rows = rows } or nil
+    body.pagination = pages and { key = key, breaks = pages } or nil
 
     local y = 0
     for index, child in ipairs(root) do

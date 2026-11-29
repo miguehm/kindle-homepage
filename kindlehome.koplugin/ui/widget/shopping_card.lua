@@ -243,7 +243,11 @@ function ShoppingCard.build(model, config, inner_w, callbacks, fill_height)
         background = Theme.color.canvas,
         content,
     }
-    frame.fill_info = { border = border, padding = padding, has_pager = has_pager }
+    frame.fill_info = {
+        border = border,
+        padding = padding,
+        has_pager = has_pager,
+    }
     frame.header = header
     frame.pager = pager
     ShoppingCard.apply_fill(frame, fill_height)

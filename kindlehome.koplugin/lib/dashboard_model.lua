@@ -1,4 +1,6 @@
 -- SPDX-License-Identifier: MIT
+local ListFit = require("lib/render/list_fit")
+
 local DashboardModel = {}
 
 local PAGE_SIZE = 4
@@ -325,6 +327,27 @@ local function detail_preview(details)
     return details
 end
 
+-- Cheap digest of the painted row metrics. The list bodies pack pages by
+-- measuring real rows, so a title or detail edit that keeps `longest` unchanged
+-- must still invalidate the cached page breaks.
+local function rows_digest(rows)
+    local hash = 5381
+    for _, row in ipairs(rows or {}) do
+        local values = { #tostring(row.title or ""), #(row.detail_preview or ""),
+                         row.has_details and 1 or 0 }
+        for _, value in ipairs(values) do
+            hash = (hash * 33 + value) % 2147483647
+        end
+        local group = row.group_key
+        if group then
+            for index = 1, #group do
+                hash = (hash * 33 + group:byte(index)) % 2147483647
+            end
+        end
+    end
+    return hash
+end
+
 local function matches_tag(task, filter)
     if not filter or filter == "" then return true end
     local tags = task.tags or {}
@@ -362,6 +385,55 @@ local function status_word(status)
     return "tasks"
 end
 
+-- The list bodies probe several windows of the same state while packing a
+-- layout. Formatting every row for each probe is what makes packing expensive,
+-- so the formatted rows are cached per state table (weak keys: the views
+-- replace `last_state` on every refresh, so an entry dies with its state).
+local todo_rows_cache = setmetatable({}, { __mode = "k" })
+
+local function todo_row(task, today, limit)
+    local parts = {}
+    local tag_parts = {}
+    for _, tag in ipairs(task.tags or {}) do
+        table.insert(tag_parts, "#" .. tostring(tag))
+    end
+    if #tag_parts > 0 then table.insert(parts, table.concat(tag_parts, " ")) end
+    local due_label = format_due(task.due_date)
+    if due_label then
+        local class = (not task.done) and classify_due(task.due_date, today, limit) or nil
+        table.insert(parts, (class == "overdue" and "Overdue " or "Due ") .. due_label)
+    end
+    local details = tostring(task.details or "")
+    return {
+        id = tostring(task.id),
+        title = tostring(task.title or ""),
+        done = task.done == true,
+        due_date = task.due_date,
+        tags = task.tags or {},
+        meta = #parts > 0 and table.concat(parts, " · ") or "—",
+        details = details,
+        detail_preview = detail_preview(details),
+        has_details = details ~= "",
+    }
+end
+
+local function cached_todo_rows(state, payload, today, limit)
+    local cached = todo_rows_cache[state]
+    if cached and cached.payload == payload and cached.today == today
+            and cached.limit == limit then
+        return cached.rows, cached.total
+    end
+    local rows, total = {}, 0
+    for _, task in ipairs(payload.items or {}) do
+        rows[#rows + 1] = todo_row(task, today, limit)
+        total = total + 1
+    end
+    todo_rows_cache[state] = {
+        payload = payload, today = today, limit = limit, rows = rows, total = total,
+    }
+    return rows, total
+end
+
 function DashboardModel.build_todos(state, opts)
     state = state or {}
     opts = opts or {}
@@ -391,35 +463,17 @@ function DashboardModel.build_todos(state, opts)
         end
     end
 
-    local function task_row(task)
-        local parts = {}
-        local tag_parts = {}
-        for _, tag in ipairs(task.tags or {}) do
-            table.insert(tag_parts, "#" .. tostring(tag))
-        end
-        if #tag_parts > 0 then table.insert(parts, table.concat(tag_parts, " ")) end
-        local due_label = format_due(task.due_date)
-        if due_label then
-            local class = (not task.done) and classify_due(task.due_date, today, limit) or nil
-            table.insert(parts, (class == "overdue" and "Overdue " or "Due ") .. due_label)
-        end
-        local details = tostring(task.details or "")
-        return {
-            id = tostring(task.id),
-            title = tostring(task.title or ""),
-            done = task.done == true,
-            due_date = task.due_date,
-            meta = #parts > 0 and table.concat(parts, " · ") or "—",
-            details = details,
-            detail_preview = detail_preview(details),
-            has_details = details ~= "",
-        }
-    end
-
+    -- One row per task, built once per state and reused by every packing
+    -- probe. `tasks` keeps the filtered order and `longest` drives the layout
+    -- key/signature.
+    local all_rows, total_rows = cached_todo_rows(state, payload, today, limit)
     local tasks = {}
-    for _, task in ipairs(payload.items or {}) do
-        if matches_tag(task, filter) and matches_status(task, status_filter, today, limit) then
-            table.insert(tasks, task_row(task))
+    local longest = 0
+    for _, row in ipairs(all_rows) do
+        local weight = #row.title + #(row.detail_preview or "")
+        if weight > longest then longest = weight end
+        if matches_tag(row, filter) and matches_status(row, status_filter, today, limit) then
+            table.insert(tasks, row)
         end
     end
 
@@ -461,35 +515,25 @@ function DashboardModel.build_todos(state, opts)
         end
     end
 
-    local page_size = math.floor(tonumber(opts.task_rows) or 6)
+    local page_size = math.floor(tonumber(opts.task_rows) or ListFit.PREFERRED_ROWS)
     if page_size < 1 then page_size = 1 end
-    if page_size > 10 then page_size = 10 end
-    local pages = math.ceil(#tasks / page_size)
-    local page = clamp_page(opts.todos_page, pages)
-    local visible = {}
-    local longest = 0
-    local all_rows = {}
-    for _, task in ipairs(payload.items or {}) do
-        local row = task_row(task)
-        all_rows[#all_rows + 1] = row
-        local weight = #row.title + #(row.detail_preview or "")
-        if weight > longest then longest = weight end
-    end
-    if opts.worst_case then
-        -- Layout probe over every task (not only the filtered ones), so the
-        -- row count fits every page under every filter.
-        table.sort(all_rows, function(a, b)
-            local wa = #a.title + #(a.detail_preview or "")
-            local wb = #b.title + #(b.detail_preview or "")
-            if wa ~= wb then return wa > wb end
-            return #a.meta > #b.meta
-        end)
-        for i = 1, math.min(page_size, #all_rows) do visible[i] = all_rows[i] end
+    if page_size > ListFit.HARD_CAP then page_size = ListFit.HARD_CAP end
+    local pages = tonumber(opts.todos_pages)
+    local page, offset
+    if pages then
+        -- The body packed the pages by real height and owns the cursor.
+        pages = math.max(0, math.floor(pages))
+        page = clamp_page(opts.todos_page, pages)
+        offset = math.max(0, math.floor(tonumber(opts.task_offset) or 0))
     else
-        local first = (page - 1) * page_size + 1
-        local last = math.min(#tasks, first + page_size - 1)
-        for i = first, last do visible[#visible + 1] = tasks[i] end
+        pages = math.ceil(#tasks / page_size)
+        page = clamp_page(opts.todos_page, pages)
+        offset = (page - 1) * page_size
     end
+    local visible = {}
+    local first = offset + 1
+    local last = math.min(#tasks, offset + page_size)
+    for index = first, last do visible[#visible + 1] = tasks[index] end
 
     local todos_message = non_empty(todos_state.message)
     if redundant_notice(todos_message, hint) then todos_message = nil end
@@ -531,8 +575,9 @@ function DashboardModel.build_todos(state, opts)
         partial = payload.partial and true or false,
         visible_count = #tasks,
         refreshing = hero.refreshing == true,
-        total = #all_rows,
+        total = total_rows,
         longest = longest,
+        rows_digest = rows_digest(tasks),
         tags = chips,
         status_chips = status_chips,
         active_tag = filter,
@@ -637,6 +682,10 @@ local function shop_matches_status(item, status, today, limit)
     return true
 end
 
+-- Same per-state row cache as TODO'S: the packing probes reformat every item
+-- otherwise. Weak keys keep it bounded to the states the views still hold.
+local shop_rows_cache = setmetatable({}, { __mode = "k" })
+
 function DashboardModel.build_shopping(state, opts)
     state = state or {}
     opts = opts or {}
@@ -694,24 +743,36 @@ function DashboardModel.build_shopping(state, opts)
             id = tostring(item.id),
             title = tostring(item.title or ""),
             purchased = item.purchased == true,
+            due_date = item.due_date,
+            tags = item.tags or {},
             meta = table.concat(meta_parts, " · "),
             details = details,
             detail_preview = detail_preview(details),
             has_details = details ~= "",
+            group_key = shop_group_key(item),
+            group_label = shop_group_label(item),
         }
     end
 
-    -- Rows for every item (unfiltered) drive the layout key and the worst-case
-    -- probe, so changing a filter never forces a relayout. Only `rows` is
-    -- filtered and paginated.
+    -- Rows for every item (unfiltered) drive the layout key and the digest;
+    -- they are formatted once per state and reused by every packing probe.
     local all_rows, rows = {}, {}
-    for _, item in ipairs(payload.items or {}) do
-        local row = item_row(item)
-        row.group_key = shop_group_key(item)
-        row.group_label = shop_group_label(item)
-        table.insert(all_rows, row)
-        if matches_tag(item, filter) and shop_matches_status(item, status_filter, today, limit) then
-            table.insert(rows, row)
+    local cached_rows = shop_rows_cache[state]
+    if cached_rows and cached_rows.payload == payload and cached_rows.currency == currency
+            and cached_rows.today == today and cached_rows.limit == limit then
+        all_rows = cached_rows.rows
+    else
+        for _, item in ipairs(payload.items or {}) do
+            all_rows[#all_rows + 1] = item_row(item)
+        end
+        shop_rows_cache[state] = {
+            payload = payload, currency = currency, today = today, limit = limit,
+            rows = all_rows,
+        }
+    end
+    for _, row in ipairs(all_rows) do
+        if matches_tag(row, filter) and shop_matches_status(row, status_filter, today, limit) then
+            rows[#rows + 1] = row
         end
     end
 
@@ -752,11 +813,21 @@ function DashboardModel.build_shopping(state, opts)
         })
     end
 
-    local page_size = math.floor(tonumber(opts.item_rows) or 6)
+    local page_size = math.floor(tonumber(opts.item_rows) or ListFit.PREFERRED_ROWS)
     if page_size < 1 then page_size = 1 end
-    if page_size > 10 then page_size = 10 end
-    local pages = math.ceil(#rows / page_size)
-    local page = clamp_page(opts.shopping_page, pages)
+    if page_size > ListFit.HARD_CAP then page_size = ListFit.HARD_CAP end
+    local pages = tonumber(opts.shopping_pages)
+    local page, offset
+    if pages then
+        -- The body packed the pages by real height and owns the cursor.
+        pages = math.max(0, math.floor(pages))
+        page = clamp_page(opts.shopping_page, pages)
+        offset = math.max(0, math.floor(tonumber(opts.item_offset) or 0))
+    else
+        pages = math.ceil(#rows / page_size)
+        page = clamp_page(opts.shopping_page, pages)
+        offset = (page - 1) * page_size
+    end
 
     local function group_rows(list)
         local groups, index = {}, {}
@@ -779,29 +850,9 @@ function DashboardModel.build_shopping(state, opts)
         local weight = #row.title + #(row.detail_preview or "")
         if weight > longest then longest = weight end
     end
-    if opts.worst_case then
-        -- Probe the tallest possible page: every visible item in its own
-        -- aisle group, using the widest titles (headers only add height).
-        local sorted = {}
-        for _, row in ipairs(all_rows) do table.insert(sorted, row) end
-        table.sort(sorted, function(a, b)
-            local wa = #a.title + #(a.detail_preview or "")
-            local wb = #b.title + #(b.detail_preview or "")
-            if wa ~= wb then return wa > wb end
-            return #a.meta > #b.meta
-        end)
-        for index = 1, math.min(page_size, #sorted) do
-            local row = sorted[index]
-            local copy = {}
-            for key, value in pairs(row) do copy[key] = value end
-            copy.group_key = row.group_key .. "#" .. tostring(index)
-            page_rows[index] = copy
-        end
-    else
-        local first = (page - 1) * page_size + 1
-        local last = math.min(#rows, first + page_size - 1)
-        for index = first, last do page_rows[#page_rows + 1] = rows[index] end
-    end
+    local first = offset + 1
+    local last = math.min(#rows, offset + page_size)
+    for index = first, last do page_rows[#page_rows + 1] = rows[index] end
 
     local message = non_empty(shop_state.message)
     if redundant_notice(message, hint) then message = nil end
@@ -867,6 +918,7 @@ function DashboardModel.build_shopping(state, opts)
         refreshing = hero.refreshing == true,
         total = #all_rows,
         longest = longest,
+        rows_digest = rows_digest(rows),
         tags = chips,
         status_chips = status_chips,
         active_tag = filter,

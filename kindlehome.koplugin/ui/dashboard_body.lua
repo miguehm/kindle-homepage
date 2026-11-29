@@ -21,6 +21,7 @@ local VerticalGroup = require("ui/widget/verticalgroup")
 local VerticalSpan = require("ui/widget/verticalspan")
 
 local Theme = require("lib/render/theme")
+local ListFit = require("lib/render/list_fit")
 local BodyWrapper = require("ui/widget/body_wrapper")
 local NoticeBox = require("ui/widget/notice_box")
 local HeroWeather = require("ui/widget/hero_weather")
@@ -30,7 +31,9 @@ local BottomNav = require("ui/widget/bottom_nav")
 local DashboardBody = {}
 
 local DEFAULT_PAGE_SIZE = 4
-local MAX_PAGE_SIZE = 10
+-- Top Stories keeps the documented dashboard behaviour: the configured
+-- preferred count is a cap and the card degrades towards 1 before scrolling.
+local MAX_PAGE_SIZE = ListFit.DASHBOARD_CAP
 
 local function free(widget)
     if widget and type(widget.free) == "function" then widget:free() end
