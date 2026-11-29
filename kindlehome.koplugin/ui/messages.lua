@@ -46,6 +46,28 @@ local MAP = {
     todos_details_invalid = "Details must be at most 1000 bytes.",
     todos_no_details = "No details for this task.",
     todos_unavailable = "TODO'S unavailable.",
+    shopping_unavailable = "SHOPPING unavailable.",
+    shopping_empty = "No items yet. Add one with +.",
+    shopping_created = "Item added.",
+    shopping_bulk_created = "Items added.",
+    shopping_updated = "Item updated.",
+    shopping_note_saved = "Note saved.",
+    shopping_deleted = "Item deleted.",
+    shopping_checked_out = "Listed items marked as purchased.",
+    shopping_cleared = "Purchased items cleared.",
+    shopping_write_failed = "Could not save the item. Try again.",
+    shopping_revision_conflict = "Item changed elsewhere. List refreshed — please repeat.",
+    shopping_precondition_required = "Item data was stale. List refreshed — please repeat.",
+    shopping_write_forbidden = "Shopping writes are disabled on the server. Check API keys or SHOPPING_ALLOW_INSECURE_WRITES.",
+    shopping_invalid_text = "Enter an item name.",
+    shopping_invalid_tags = "Invalid tag. Use letters, numbers, '-' or '_' (max 10).",
+    shopping_invalid_due_date = "Invalid due date. Use YYYY-MM-DD.",
+    shopping_invalid_quantity = "Quantity must be between 0.001 and 9999 (max 3 decimals).",
+    shopping_invalid_unit = "Unit must be 1-16 lowercase letters or digits.",
+    shopping_invalid_price = "Price must be between 0 and 1,000,000.",
+    shopping_invalid_details = "Details must be at most 1000 bytes.",
+    shopping_no_changes = "No changes.",
+    shopping_no_details = "No details for this item.",
     settings_unavailable = "Open Kindle Home settings from the dashboard gear.",
     path_unwritable = "Folder saved, but it could not be created. Check the path and permissions.",
 }
@@ -97,6 +119,45 @@ function M.todos(kind, status, has_cache)
     if status == "stale" then return "Showing cached TODO'S." end
     if status == "error" then return MAP.todos_unavailable end
     return nil
+end
+
+function M.shopping(kind, status, has_cache)
+    if kind == "http_401" then return MAP.http_401 end
+    if kind == "http_503" then return MAP.http_503 end
+    if kind == "offline" or kind == "timeout" or kind == "network" then
+        return has_cache and "Offline or network error. Showing cached SHOPPING."
+            or "Offline or network error. Turn on WiFi and refresh."
+    end
+    if kind == "parse" or kind == "too_large" then return MAP[kind] end
+    if kind == "budget_exceeded" then return MAP.budget_exceeded end
+    if status == "stale" then return "Showing cached SHOPPING." end
+    if status == "error" then return MAP.shopping_unavailable end
+    return nil
+end
+
+function M.shopping_write(res)
+    if not res or res.ok then return nil end
+    if res.error_kind == "http_401" then return MAP.http_401 end
+    if res.error_kind == "revision_conflict" then return MAP.shopping_revision_conflict end
+    if res.error_kind == "precondition_required" or res.error_kind == "missing_revision" then
+        return MAP.shopping_precondition_required
+    end
+    if res.error_kind == "forbidden" or res.status == 403 then return MAP.shopping_write_forbidden end
+    if res.error_kind == "invalid_tags" then return MAP.shopping_invalid_tags end
+    if res.error_kind == "invalid_due_date" then return MAP.shopping_invalid_due_date end
+    if res.error_kind == "invalid_quantity" then return MAP.shopping_invalid_quantity end
+    if res.error_kind == "invalid_unit" then return MAP.shopping_invalid_unit end
+    if res.error_kind == "invalid_price" then return MAP.shopping_invalid_price end
+    if res.error_kind == "invalid_details" then return MAP.shopping_invalid_details end
+    if res.error_kind == "invalid_field" then return MAP.todos_invalid_field end
+    if res.status == 400 or res.error_kind == "invalid_text" then return MAP.shopping_invalid_text end
+    if res.status == 413 then return MAP.too_large end
+    if res.status == 404 then return MAP.not_found end
+    if res.error_kind == "http_503" then return MAP.http_503 end
+    if res.error_kind == "method_not_allowed" then return MAP.http_other end
+    if res.error_kind == "timeout" or res.error_kind == "network" then return MAP.shopping_write_failed end
+    if res.error_kind == "parse" then return MAP.parse end
+    return MAP.shopping_write_failed
 end
 
 function M.todos_write(res)

@@ -38,6 +38,11 @@ local DEFAULTS = {
     todos_ttl_minutes = 5,
     todos_due_soon_days = 3, -- "por vencer" horizon for TODO'S chips (1..30)
     todos_timezone = "",     -- IANA name sent as `tz`; empty = server TODO_TIMEZONE
+    -- SHOPPING (hnmd /shopping*, JSON only since contract 1.9.0)
+    shopping_enabled = true,
+    shopping_ttl_minutes = 5,
+    shopping_due_soon_days = 3, -- "due soon" horizon for SHOPPING chips (1..30)
+    shopping_timezone = "",     -- IANA name sent as `tz`; empty = server SHOPPING_TIMEZONE
     index_max_bytes = 131072,   -- 128 KiB: /top metadata only (no article bodies)
     article_max_bytes = 524288, -- 512 KiB per downloaded Markdown article
     -- Network
@@ -137,6 +142,7 @@ local function sanitize(key, value, default)
          or key == "show_weather" or key == "show_hn"
          or key == "weather_enabled" or key == "hnmd_enabled"
          or key == "todos_enabled" or key == "todos_include_tags"
+            or key == "shopping_enabled"
             or key == "ui_fullscreen" or key == "ui_clock_24h" then
         return as_bool(value, default)
     elseif key == "ui_font_scale" then
@@ -163,11 +169,12 @@ local function sanitize(key, value, default)
         return clamp_int(value, 1, 20, default)
     elseif key == "hn_items_per_page" then
         return clamp_int(value, 1, 10, default)
-    elseif key == "weather_ttl_minutes" or key == "hnmd_ttl_minutes" or key == "todos_ttl_minutes" then
+    elseif key == "weather_ttl_minutes" or key == "hnmd_ttl_minutes" or key == "todos_ttl_minutes"
+            or key == "shopping_ttl_minutes" then
         return clamp_int(value, 1, 10080, default) -- up to 7 days
-    elseif key == "todos_due_soon_days" then
+    elseif key == "todos_due_soon_days" or key == "shopping_due_soon_days" then
         return clamp_int(value, 1, 30, default)
-    elseif key == "todos_timezone" then
+    elseif key == "todos_timezone" or key == "shopping_timezone" then
         local s = as_string(value, default)
         s = s:match("^%s*(.-)%s*$") or ""
         if s == "" then return "" end

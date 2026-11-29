@@ -131,6 +131,16 @@ function Cache:read(name)
     return decoded, nil
 end
 
+-- Explicit removal for envelopes that are structurally valid but must not be
+-- shown (for example a cached amount in a currency the server no longer uses).
+-- Corrupt files are quarantined by read(); this is a deliberate drop.
+function Cache:remove(name)
+    local path = self:file(name)
+    local ok = os.remove(path)
+    Logger.info("cache", "removed", { path = path, removed = ok and "yes" or "no" })
+    return ok and true or false
+end
+
 function Cache:is_expired(envelope, now)
     if type(envelope) ~= "table" then return true end
     now = now or now_epoch()

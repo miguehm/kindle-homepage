@@ -302,7 +302,7 @@ function DashboardModel.build(state, opts)
         hint = hint,
         weather = weather,
         hn = hn,
-        nav = { active = "dashboard", tabs = { "dashboard", "todos", "store" } },
+        nav = { active = "dashboard", tabs = { "dashboard", "todos", "shopping" } },
     }
 end
 
@@ -543,7 +543,341 @@ function DashboardModel.build_todos(state, opts)
         hero = hero,
         hint = hint,
         todos = todos_model,
-        nav = { active = "todos", tabs = { "dashboard", "todos", "store" } },
+        nav = { active = "todos", tabs = { "dashboard", "todos", "shopping" } },
+    }
+end
+
+-- -- SHOPPING -----------------------------------------------------------------
+--
+-- The backend is JSON-only since contract 1.9.0 (no /shopping.md), so the
+-- aisle grouping the server Markdown used to provide is built here: pending
+-- items keep the server order and are shown under "#<primary tag>" headers,
+-- untagged items under "Untagged", and purchased items under "Purchased".
+
+local PURCHASED_GROUP = "__purchased__"
+
+-- hnmd fixes the shopping currency to MXN (1.9.0); the code always comes from
+-- the response, never from the request or a local default.
+local SHOP_CURRENCY_SYMBOLS = { MXN = "$", USD = "$", EUR = "€", GBP = "£" }
+-- "$" is ambiguous, so the totals line appends the ISO code for these.
+local SHOP_AMBIGUOUS_SYMBOL = { MXN = true, USD = true }
+
+-- Local copy of the client's formatter: this module is loaded by the UI
+-- smokes before the HTTP stack, so it must not require the client.
+local function shop_price(minor, currency, with_code)
+    local value = tonumber(minor)
+    if not value then return nil end
+    value = math.max(0, math.floor(value + 0.5))
+    local amount = tostring(math.floor(value / 100)) .. "." .. string.format("%02d", value % 100)
+    local code = type(currency) == "string" and currency ~= "" and currency or nil
+    local symbol = code and SHOP_CURRENCY_SYMBOLS[code] or nil
+    if not symbol then
+        -- Unknown or missing currency: never guess a symbol.
+        return (code and (code .. " ") or "") .. amount
+    end
+    if with_code and code and SHOP_AMBIGUOUS_SYMBOL[code] then
+        return symbol .. amount .. " " .. code
+    end
+    return symbol .. amount
+end
+
+local function shop_quantity(quantity, unit)
+    local n = tonumber(quantity) or 1
+    local text = string.format("%.3f", n):gsub("0+$", ""):gsub("%.$", "")
+    if text == "" then text = "0" end
+    if type(unit) == "string" and unit ~= "" then return text .. " " .. unit end
+    return text
+end
+
+local function shop_day(iso)
+    if type(iso) ~= "string" then return nil end
+    local _, month, day = iso:match("^(%d%d%d%d)%-(%d%d)%-(%d%d)")
+    if not month then return nil end
+    local name = MONTHS[tonumber(month)]
+    if not name then return nil end
+    return tostring(tonumber(day)) .. " " .. name
+end
+
+local function shop_group_label(item)
+    if item.purchased then return "Purchased" end
+    local tag = (item.tags and item.tags[1]) or ""
+    if tag == "" then return "Untagged" end
+    return "#" .. tostring(tag)
+end
+
+local function shop_group_key(item)
+    if item.purchased then return PURCHASED_GROUP end
+    return (item.tags and item.tags[1]) or ""
+end
+
+local function shop_status_count(counts, status)
+    counts = counts or {}
+    if status == "open" then return tonumber(counts.open) or 0 end
+    if status == "purchased" then return tonumber(counts.purchased) or 0 end
+    if status == "due_soon" then return tonumber(counts.due_soon) or 0 end
+    if status == "overdue" then return tonumber(counts.overdue) or 0 end
+    return tonumber(counts.total) or 0
+end
+
+local function shop_status_word(status)
+    if status == "open" then return "open" end
+    if status == "purchased" then return "purchased" end
+    if status == "due_soon" then return "due soon" end
+    if status == "overdue" then return "overdue" end
+    return nil
+end
+
+local function shop_matches_status(item, status, today, limit)
+    if status == "open" then return item.purchased ~= true end
+    if status == "purchased" then return item.purchased == true end
+    if status == "due_soon" or status == "overdue" then
+        if item.purchased then return false end
+        return classify_due(item.due_date, today, limit) == status
+    end
+    return true
+end
+
+function DashboardModel.build_shopping(state, opts)
+    state = state or {}
+    opts = opts or {}
+    local now = opts.now or os.time()
+    local hero, hint = build_shared(state, now, opts)
+
+    local shop_state = state.shopping or {}
+    local payload = shop_state.payload or {}
+    local counts = payload.counts or {}
+    local totals = payload.totals or {}
+    local currency = totals.currency
+    local filter = opts.tag_filter or ""
+    if filter == "all" then filter = "" end
+    local status_filter = opts.status_filter or "open"
+    if status_filter ~= "open" and status_filter ~= "purchased" and status_filter ~= "all"
+            and status_filter ~= "due_soon" and status_filter ~= "overdue" then
+        status_filter = "open"
+    end
+    local today, limit = due_bounds(now, opts.due_days, opts.use_local)
+
+    -- Untagged counters are not part of the /shopping response (only
+    -- /shopping/tags). They are derived from the cached window, which covers
+    -- the whole store (server cap 1000 items, three pages of 500).
+    local untagged = { open = 0, purchased = 0, total = 0, due_soon = 0, overdue = 0 }
+    for _, item in ipairs(payload.items or {}) do
+        if #(item.tags or {}) == 0 then
+            untagged.total = untagged.total + 1
+            if item.purchased then
+                untagged.purchased = untagged.purchased + 1
+            else
+                untagged.open = untagged.open + 1
+                local class = classify_due(item.due_date, today, limit)
+                if class == "due_soon" then untagged.due_soon = untagged.due_soon + 1
+                elseif class == "overdue" then untagged.overdue = untagged.overdue + 1 end
+            end
+        end
+    end
+
+    local function item_row(item)
+        local meta_parts = { shop_quantity(item.quantity, item.unit) }
+        local price = shop_price(item.price_minor, item.currency or currency)
+        if price then table.insert(meta_parts, price) end
+        if item.purchased then
+            local bought = shop_day(item.purchased_at)
+            if bought then table.insert(meta_parts, "Bought " .. bought) end
+        else
+            local due_label = format_due(item.due_date)
+            if due_label then
+                local class = classify_due(item.due_date, today, limit)
+                table.insert(meta_parts, (class == "overdue" and "Overdue " or "Due ") .. due_label)
+            end
+        end
+        local details = tostring(item.details or "")
+        return {
+            id = tostring(item.id),
+            title = tostring(item.title or ""),
+            purchased = item.purchased == true,
+            meta = table.concat(meta_parts, " · "),
+            details = details,
+            detail_preview = detail_preview(details),
+            has_details = details ~= "",
+        }
+    end
+
+    -- Rows for every item (unfiltered) drive the layout key and the worst-case
+    -- probe, so changing a filter never forces a relayout. Only `rows` is
+    -- filtered and paginated.
+    local all_rows, rows = {}, {}
+    for _, item in ipairs(payload.items or {}) do
+        local row = item_row(item)
+        row.group_key = shop_group_key(item)
+        row.group_label = shop_group_label(item)
+        table.insert(all_rows, row)
+        if matches_tag(item, filter) and shop_matches_status(item, status_filter, today, limit) then
+            table.insert(rows, row)
+        end
+    end
+
+    local status_chips = {
+        { kind = "status", value = "open", label = "Open",
+          count = shop_status_count(counts, "open"), active = status_filter == "open" },
+        { kind = "status", value = "purchased", label = "Purchased",
+          count = shop_status_count(counts, "purchased"), active = status_filter == "purchased" },
+        { kind = "status", value = "all", label = "All",
+          count = shop_status_count(counts, "all"), active = status_filter == "all" },
+        { kind = "status", value = "due_soon", label = "Due soon",
+          count = shop_status_count(counts, "due_soon"), active = status_filter == "due_soon" },
+        { kind = "status", value = "overdue", label = "Overdue",
+          count = shop_status_count(counts, "overdue"), active = status_filter == "overdue" },
+    }
+
+    local chips = {
+        {
+            tag = "all", label = "No filter", count = shop_status_count(counts, status_filter),
+            active = filter == "", can_open = false,
+        },
+    }
+    for _, entry in ipairs(payload.tags or {}) do
+        local tag = tostring(entry.tag or "")
+        if tag ~= "" and (tonumber(entry.total) or 0) > 0 then
+            local count = shop_status_count(entry, status_filter)
+            table.insert(chips, {
+                tag = tag, label = "#" .. tag, count = count,
+                active = filter == tag, can_open = false,
+            })
+        end
+    end
+    local untagged_count = shop_status_count(untagged, status_filter)
+    if untagged_count > 0 then
+        table.insert(chips, {
+            tag = UNTAGGED_FILTER, label = "Untagged", count = untagged_count,
+            active = filter == UNTAGGED_FILTER, can_open = false,
+        })
+    end
+
+    local page_size = math.floor(tonumber(opts.item_rows) or 6)
+    if page_size < 1 then page_size = 1 end
+    if page_size > 10 then page_size = 10 end
+    local pages = math.ceil(#rows / page_size)
+    local page = clamp_page(opts.shopping_page, pages)
+
+    local function group_rows(list)
+        local groups, index = {}, {}
+        for _, row in ipairs(list) do
+            local key = row.group_key
+            local group = index[key]
+            if not group then
+                group = { key = key, label = row.group_label, items = {} }
+                index[key] = group
+                table.insert(groups, group)
+            end
+            table.insert(group.items, row)
+        end
+        return groups
+    end
+
+    local page_rows = {}
+    local longest = 0
+    for _, row in ipairs(all_rows) do
+        local weight = #row.title + #(row.detail_preview or "")
+        if weight > longest then longest = weight end
+    end
+    if opts.worst_case then
+        -- Probe the tallest possible page: every visible item in its own
+        -- aisle group, using the widest titles (headers only add height).
+        local sorted = {}
+        for _, row in ipairs(all_rows) do table.insert(sorted, row) end
+        table.sort(sorted, function(a, b)
+            local wa = #a.title + #(a.detail_preview or "")
+            local wb = #b.title + #(b.detail_preview or "")
+            if wa ~= wb then return wa > wb end
+            return #a.meta > #b.meta
+        end)
+        for index = 1, math.min(page_size, #sorted) do
+            local row = sorted[index]
+            local copy = {}
+            for key, value in pairs(row) do copy[key] = value end
+            copy.group_key = row.group_key .. "#" .. tostring(index)
+            page_rows[index] = copy
+        end
+    else
+        local first = (page - 1) * page_size + 1
+        local last = math.min(#rows, first + page_size - 1)
+        for index = first, last do page_rows[#page_rows + 1] = rows[index] end
+    end
+
+    local message = non_empty(shop_state.message)
+    if redundant_notice(message, hint) then message = nil end
+    local empty = nil
+    if #rows == 0 then
+        local line = tostring(shop_state.line or "")
+        local word = shop_status_word(status_filter)
+        local qualifier = word and (word .. " ") or ""
+        if filter == "" and #(payload.items or {}) == 0 and line:find("unavailable", 1, true) then
+            empty = line
+        elseif filter == UNTAGGED_FILTER then
+            empty = "No " .. qualifier .. "untagged items."
+        elseif filter ~= "" then
+            empty = "No " .. qualifier .. "items tagged #" .. filter .. "."
+        else
+            empty = "No " .. qualifier .. "items."
+        end
+    end
+
+    local clock_line = hero.date_short or ""
+    if hero.clock and hero.clock ~= "" then
+        clock_line = clock_line .. (clock_line ~= "" and " · " or "") .. hero.clock
+        if hero.meridiem then clock_line = clock_line .. " " .. hero.meridiem end
+    end
+
+    local shopping_model = {
+        badge = "BUY",
+        title = "SHOPPING",
+        clock_line = clock_line,
+        groups = group_rows(page_rows),
+        page = pages > 0 and page or 1,
+        pages = pages,
+        page_size = page_size,
+        empty = empty,
+        message = message,
+        counts = {
+            open = counts.open or 0, purchased = counts.purchased or 0,
+            due_soon = counts.due_soon or 0, overdue = counts.overdue or 0,
+            total = counts.total or 0,
+        },
+        totals = {
+            currency = currency or "",
+            open_minor = totals.open_minor or 0,
+            purchased_minor = totals.purchased_minor or 0,
+            total_minor = totals.total_minor or 0,
+            unpriced_open = totals.unpriced_open or 0,
+        },
+        totals_line = (function()
+            local parts = { tostring(counts.open or 0) .. " open" }
+            local amount = shop_price(totals.open_minor or 0, currency, true)
+            local unpriced = tonumber(totals.unpriced_open) or 0
+            if amount then
+                table.insert(parts, (unpriced > 0 and "~" or "") .. amount)
+            end
+            if unpriced > 0 then
+                table.insert(parts, tostring(unpriced) .. " unpriced")
+            end
+            return table.concat(parts, " · ")
+        end)(),
+        truncated = payload.truncated and true or false,
+        partial = payload.partial and true or false,
+        visible_count = #rows,
+        refreshing = hero.refreshing == true,
+        total = #all_rows,
+        longest = longest,
+        tags = chips,
+        status_chips = status_chips,
+        active_tag = filter,
+        active_status = status_filter,
+    }
+
+    return {
+        hero = hero,
+        hint = hint,
+        shopping = shopping_model,
+        nav = { active = "shopping", tabs = { "dashboard", "todos", "shopping" } },
     }
 end
 

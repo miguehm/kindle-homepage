@@ -87,4 +87,22 @@ c:flush()
 local todos_reloaded = Config:new()
 assert(todos_reloaded:get("todos_enabled") == false, "todos toggle must survive reload")
 
-print("OK config smoke: optional coordinates, path safety, custom folder and todos settings")
+assert(c:get("shopping_enabled") == true, "shopping must be enabled by default")
+assert(c:get("shopping_ttl_minutes") == 5, "shopping TTL must default to 5 minutes")
+assert(c:get("shopping_due_soon_days") == 3, "shopping due-soon window must default to 3 days")
+assert(c:get("shopping_timezone") == "", "shopping timezone must default to the server")
+assert(c:set("shopping_due_soon_days", 99) == true and c:get("shopping_due_soon_days") == 30,
+    "shopping due-soon window must clamp to 30")
+assert(c:set("shopping_ttl_minutes", 0) == true and c:get("shopping_ttl_minutes") == 1,
+    "shopping TTL must clamp low")
+assert(c:set("shopping_enabled", false) == true and c:get("shopping_enabled") == false,
+    "shopping toggle must be settable")
+assert(c:set("shopping_timezone", "Europe/Madrid") == true
+    and c:get("shopping_timezone") == "Europe/Madrid", "shopping timezone must be settable")
+assert(c:set("shopping_timezone", "/bad/zone/") == true and c:get("shopping_timezone") == "",
+    "invalid shopping timezone must fall back to the server default")
+c:flush()
+local shopping_reloaded = Config:new()
+assert(shopping_reloaded:get("shopping_enabled") == false, "shopping toggle must survive reload")
+
+print("OK config smoke: optional coordinates, path safety, custom folder, todos and shopping settings")
