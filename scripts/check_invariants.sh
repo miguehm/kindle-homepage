@@ -518,7 +518,55 @@ if ! grep -q 'MXN = "\$"' kindlehome.koplugin/lib/dashboard_model.lua \
     fail=1
 fi
 
+# 14) List cards (TODO'S and SHOPPING) pack each page by real height: the body
+#     walks a cursor and measures the rows that page will paint, so short rows
+#     fit more items than the preferred count and the leftover stays under one
+#     row. A local `MAX_ROWS`/`page_size > 10` cap is what left a hole where
+#     another row would fit; spreading that hole between rows is also banned.
+if ! grep -q 'function ListFit.paginate' kindlehome.koplugin/lib/render/list_fit.lua \
+        || ! grep -q 'function ListFit.page_at' kindlehome.koplugin/lib/render/list_fit.lua \
+        || ! grep -q 'function ListFit.ceiling' kindlehome.koplugin/lib/render/list_fit.lua \
+        || ! grep -q 'ListFit.paginate(measure' kindlehome.koplugin/ui/todos_body.lua \
+        || ! grep -q 'ListFit.paginate(measure' kindlehome.koplugin/ui/shopping_body.lua \
+        || ! grep -q 'model_window' kindlehome.koplugin/ui/todos_body.lua \
+        || ! grep -q 'model_window' kindlehome.koplugin/ui/shopping_body.lua \
+        || ! grep -q 'ListFit.HARD_CAP' kindlehome.koplugin/lib/dashboard_model.lua \
+        || ! grep -q 'ListFit.DASHBOARD_CAP' kindlehome.koplugin/ui/dashboard_body.lua; then
+    echo "FAIL: list pages must be packed by real height through lib/render/list_fit.lua"
+    fail=1
+fi
+if grep -nE 'local (DEFAULT_ROWS|MAX_ROWS)[[:space:]]*=' kindlehome.koplugin/ui/todos_body.lua \
+        kindlehome.koplugin/ui/shopping_body.lua >/dev/null; then
+    echo "FAIL: no local row caps in the list bodies; use lib/render/list_fit.lua"
+    fail=1
+fi
+# The body owns the cursor and the model must accept it, otherwise the pager
+# cannot page through a packed list.
+if ! grep -q 'task_offset' kindlehome.koplugin/lib/dashboard_model.lua \
+        || ! grep -q 'item_offset' kindlehome.koplugin/lib/dashboard_model.lua \
+        || ! grep -q 'todos_pages' kindlehome.koplugin/lib/dashboard_model.lua \
+        || ! grep -q 'shopping_pages' kindlehome.koplugin/lib/dashboard_model.lua \
+        || ! grep -q 'rows_digest' kindlehome.koplugin/lib/dashboard_model.lua; then
+    echo "FAIL: the model must accept the packed cursor and expose a row digest"
+    fail=1
+fi
+# Nothing is inserted between rows: the leftover is one block before the pager.
+if grep -q 'full_page' kindlehome.koplugin/ui/widget/todos_card.lua \
+        kindlehome.koplugin/ui/widget/shopping_card.lua \
+        || grep -q 'slot.container' kindlehome.koplugin/ui/widget/todos_card.lua \
+        kindlehome.koplugin/ui/widget/shopping_card.lua; then
+    echo "FAIL: list cards must not spread the leftover between rows"
+    fail=1
+fi
+if ! grep -q '_pagination' kindlehome.koplugin/ui/todos.lua \
+        || ! grep -q '_pagination' kindlehome.koplugin/ui/shopping.lua \
+        || ! grep -q 'body.pagination' kindlehome.koplugin/ui/todos_body.lua \
+        || ! grep -q 'body.pagination' kindlehome.koplugin/ui/shopping_body.lua; then
+    echo "FAIL: packed page breaks must be cached between bodies and views"
+    fail=1
+fi
+
 if [ "$fail" -eq 0 ]; then
-    echo "OK: plugin invariants (native scroll bodies, opaque shell, top-level repaint target, menu registration, streamed downloads, safe content root, sharp dashboard widgets, in-dashboard settings, visible pager icons, configurable Top Stories rows and persistent page, ephemeral article HTML, safe image links, todos writes, nav, refresh and details, If-Match/304/identity/pagination, minimum screen updates, no cdata nil comparisons)"
+    echo "OK: plugin invariants (native scroll bodies, opaque shell, top-level repaint target, menu registration, streamed downloads, safe content root, sharp dashboard widgets, in-dashboard settings, visible pager icons, configurable Top Stories rows and persistent page, ephemeral article HTML, safe image links, todos writes, nav, refresh and details, If-Match/304/identity/pagination, minimum screen updates, viewport-fitted list pages, no cdata nil comparisons)"
 fi
 exit "$fail"

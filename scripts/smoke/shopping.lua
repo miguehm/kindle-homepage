@@ -596,11 +596,13 @@ local filtered_model = DashboardModel.build_shopping(raw_state, {
 })
 assert(filtered_model.shopping.visible_count == 3
     and #filtered_model.shopping.groups == 2, "tag filter must keep only that aisle (+purchased)")
-local worst_model = DashboardModel.build_shopping(raw_state, {
-    item_rows = 2, status_filter = "all", worst_case = true,
+local window_model = DashboardModel.build_shopping(raw_state, {
+    item_rows = 2, item_offset = 1, shopping_page = 2, shopping_pages = 3,
+    status_filter = "all",
 })
-assert(#worst_model.shopping.groups == 2 and worst_model.shopping.longest > 0,
-    "worst-case probe must measure every item")
+assert(window_model.shopping.page == 2 and window_model.shopping.pages == 3
+    and #window_model.shopping.groups >= 1,
+    "the body window must slice by cursor, not by the fixed page grid")
 local paged_model = DashboardModel.build_shopping(raw_state, { item_rows = 2, status_filter = "all" })
 assert(paged_model.shopping.pages == 3 and #paged_model.shopping.groups <= 2,
     "pagination must page items")
@@ -738,13 +740,23 @@ assert(bulk_write and #bulk_write.items == 3 and bulk_write.items[2].text == "Pa
     "bulk add must send one item per non-empty line")
 assert(notices[#notices] == "Items added.", "bulk add notice missing")
 
--- Status and aisle chips filter in place with two regional repaints.
+-- Status and aisle chips re-fit the rows (the filtered set can be shorter or
+-- taller), so the body is rebuilt once inside the same shell and repainted
+-- regionally instead of a full-screen refresh.
+local updates_before = body_updates
+local repaints_before = #dirty_calls
 local regions_before = #region_updates
+local shells_before = shown
 chip("Purchased: 1"):onTapChip()
 assert(captured_shell.body.model.shopping.active_status == "purchased"
     and #captured_shell.body.model.shopping.groups == 1, "purchased chip failed")
-assert(#region_updates == regions_before + 1 and #region_updates > 0,
-    "filter changes must swap sections in place")
+assert(shown == shells_before and body_updates == updates_before + 1,
+    "a filter change must re-fit the rows without reopening the shell")
+assert(#region_updates == regions_before,
+    "a re-fit rebuilds the body instead of swapping the chips/card sections")
+assert(#dirty_calls > repaints_before and dirty_calls[#dirty_calls].mode == "ui"
+    and dirty_calls[#dirty_calls].region ~= nil,
+    "filter changes must use a regional ui refresh, never a full repaint")
 chip("Open: 4"):onTapChip()
 local frescos = chip("#frescos: 2")
 assert(frescos and type(frescos.on_tap) == "function", "aisle chip missing")
@@ -913,5 +925,88 @@ assert(small_body and small_body.dimen.h == 800
     and #small_body.model.shopping.status_chips == 5,
     "shopping body must build at small scale")
 
+-- A screen with room for more rows must grow past the default six.
+local many_items = {}
+for index = 1, 12 do
+    many_items[index] = {
+        id = "m" .. tostring(index), title = "Item " .. tostring(index),
+        tags = { "pasillo" }, quantity = 1, purchased = false, revision = 1,
+    }
+end
+local many_state = {
+    time = "14:00", battery = "Battery: 90%", network = "Network: connected",
+    shopping = {
+        status = "ok", line = "SHOPPING", fetched_at = os.time(),
+        payload = {
+            currency_mode = "server",
+            counts = { open = 12, purchased = 0, total = 12 },
+            totals = { currency = "MXN", open_minor = 0, purchased_minor = 0,
+                       total_minor = 0, unpriced_open = 12 },
+            tags = {}, truncated = false, items = many_items,
+        },
+    },
+}
+local function many_model(rows, worst_case, offset, page, pages)
+    return DashboardModel.build_shopping(many_state, {
+        item_rows = rows, item_offset = offset, shopping_page = page,
+        shopping_pages = pages, status_filter = "open", worst_case = worst_case,
+    })
+end
+local grown_callbacks = {
+    show_parent = {}, plugin_dir = PLUGIN, page = 1,
+    on_status = function() end, on_tag = function() end, on_nav = function() end,
+    model_for = many_model,
+    model_window = function(offset, count, page, pages)
+        return many_model(count, false, offset, page, pages)
+    end,
+}
+local grown_body = ShoppingBody.build(many_model(6), config, SCREEN_W, SCREEN_H - 100,
+    grown_callbacks)
+assert(grown_body.fits == true, "a list with room for more rows must fit without scrolling")
+assert(grown_body.rows > 6,
+    "the page must grow past the default six rows, got " .. tostring(grown_body.rows))
+assert(grown_body.filler == nil or (grown_body.filler.width or 0) <= 0,
+    "the grown page must absorb the whole viewport")
+assert(grown_body.card and grown_body.card.fill_info == nil, "the grown card must be filled")
+assert(grown_body.pagination and #grown_body.pagination.breaks >= 2,
+    "twelve short rows must pack into more than one page")
+
+-- The view turns pages through the packed breaks: the shell is reused, the
+-- card is swapped in place and no layout is re-measured.
+local paged_view = ShoppingView:new{ config = config, paths = {}, actions = actions, plugin_dir = PLUGIN }
+paged_view:show({ state = many_state, allow_network = false })
+assert(paged_view.model.shopping.pages == #paged_view._pagination.breaks
+    and paged_view.model.shopping.pages >= 2, "the view must use the packed page count")
+local first_id = paged_view.model.shopping.groups[1].items[1].id
+local regions_before_turn = #region_updates
+local probes_before_turn = captured_shell.body.probes
+paged_view:_page_by(1)
+assert(paged_view.shopping_page == 2 and paged_view.model.shopping.page == 2,
+    "a page turn must advance the packed cursor")
+assert(paged_view.model.shopping.groups[1].items[1].id ~= first_id,
+    "the second packed page must start after the first page's items")
+assert(#region_updates == regions_before_turn + 1,
+    "a page turn must repaint only the swapped card")
+assert(captured_shell.body.probes == probes_before_turn,
+    "a page turn must reuse the cached breaks without measuring")
+
+-- The filler is a single block before the divider + pager: rows keep their
+-- natural spacing and nothing is inserted between them.
+local ShoppingCard = require("ui/widget/shopping_card")
+local group_block = {
+    { tag = "header" }, { tag = "row1" }, { tag = "divider" }, { tag = "row2" },
+    getSize = function() return { w = 10, h = 100 } end,
+}
+local shop_content = { group_block, getSize = function() return { w = 10, h = 100 } end }
+local shop_card = {
+    fill_info = { border = 1, padding = 2, has_pager = false },
+    [1] = shop_content,
+}
+ShoppingCard.apply_fill(shop_card, 160)
+assert(#group_block == 4, "the fill must not touch the item rows")
+assert(#shop_content == 2 and shop_content[2].width == 54,
+    "the leftover must stay in one bottom block")
+assert(shop_card.fill_info == nil, "apply_fill must consume its info")
+
 print("OK shopping UI smoke: groups=4 chips=11 rows=" .. tostring(#rows)
-    .. " writes=" .. tostring(#writes))
+    .. " grown=" .. tostring(grown_body.rows) .. " writes=" .. tostring(#writes))

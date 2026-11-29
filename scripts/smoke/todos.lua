@@ -545,10 +545,13 @@ assert(soon_model.todos.items[1].meta:find("Due " .. due_label, 1, true) ~= nil,
     "due date must be rendered as 'Due D Mon YYYY' in the row meta: " .. soon_model.todos.items[1].meta)
 assert(overdue_model.todos.items[1].meta:find("Overdue ", 1, true) ~= nil,
     "overdue tasks must say so in the row meta")
-local worst_model = DashboardModel.build_todos(raw_state, { task_rows = 1, status_filter = "done",
-    worst_case = true })
-assert(#worst_model.todos.items == 1 and worst_model.todos.longest > 0,
-    "worst-case probe must measure across every task, not only the filtered ones")
+local window_model = DashboardModel.build_todos(raw_state, {
+    task_rows = 1, task_offset = 1, todos_page = 2, todos_pages = 3,
+    status_filter = "open",
+})
+assert(#window_model.todos.items == 1 and window_model.todos.items[1].id == "b2"
+    and window_model.todos.page == 2 and window_model.todos.pages == 3,
+    "the body window must slice by cursor, not by the fixed page grid")
 local both_model = DashboardModel.build_todos(raw_state, {
     task_rows = 6, status_filter = "open", tag_filter = "casa",
 })
@@ -695,21 +698,24 @@ local casa_chip = chip("#casa: 1")
 assert(casa_chip and type(casa_chip.on_tap) == "function", "tag chip missing")
 assert(type(casa_chip.on_hold) == "function", "tag chip must support long press")
 local updates_before_filter = body_updates
+local repaints_before_filter = #dirty_calls
 local regions_before_filter = #region_updates
+local shells_before_filter = shown
 casa_chip:onTapChip()
 assert(#captured_shell.body.model.todos.items == 1, "chip must filter the task list")
 assert(captured_shell.body.model.todos.active_tag == "casa", "chip must set the active tag")
-assert(body_updates == updates_before_filter and shown == 1
-    and #region_updates == regions_before_filter + 1,
-    "filter changes must swap sections in place without rebuilding the body or reopening")
-local filter_regions = region_updates[#region_updates]
-assert(#filter_regions == 2, "a tag filter repaints the chips and the card, nothing else")
-for _, region in ipairs(filter_regions) do
-    assert(region.h > 0 and region.h < SCREEN_H - 100, "filter regions must be section rectangles")
-end
-assert(dirty_calls[#dirty_calls].widget == view.widget
+assert(shown == shells_before_filter, "a filter change must reuse the open shell")
+assert(body_updates == updates_before_filter + 1,
+    "a filter change re-fits the rows: the body is rebuilt once, the shell is reused")
+assert(#region_updates == regions_before_filter,
+    "a re-fit rebuilds the body instead of swapping the chips/card sections")
+assert(#dirty_calls > repaints_before_filter
+    and dirty_calls[#dirty_calls].widget == view.widget
     and dirty_calls[#dirty_calls].mode == "ui" and dirty_calls[#dirty_calls].region ~= nil,
-    "filter changes must use a regional ui refresh")
+    "filter changes must repaint the body region without a full refresh")
+assert(dirty_calls[#dirty_calls].region.h > 0
+    and dirty_calls[#dirty_calls].region.h <= SCREEN_H - 100,
+    "the filter repaint must stay inside the body")
 chip("No filter: 2"):onTapChip()
 assert(#captured_shell.body.model.todos.items == 2, "No filter must clear the tag filter")
 
@@ -873,5 +879,105 @@ local small_body = TodosBody.build(model, config, 600, 800, {
 assert(small_body and small_body.dimen.h == 800
     and #small_body.model.todos.status_chips == 5,
     "todos body with five status chips must build at small scale")
+assert(small_body.pagination and #small_body.pagination.breaks == 1
+    and small_body.pagination.breaks[1].count == #small_body.model.todos.items,
+    "a short list must fit on one page without spreading rows")
 
-print("OK todos UI smoke: model=3 tasks nav=3 rows=" .. tostring(#rows) .. " writes=" .. tostring(#writes))
+-- A screen with room for more rows must grow past the default six: sizing the
+-- page on a hard-coded count is what left the card with a visible hole.
+local many_items = {}
+for index = 1, 12 do
+    many_items[index] = {
+        id = "many" .. tostring(index), title = "Task " .. tostring(index),
+        tags = {}, details = "", done = false, revision = 1,
+    }
+end
+local many_state = {
+    time = "14:00", battery = "Battery: 90%", network = "Network: connected",
+    todos = {
+        status = "ok", line = "TODO'S", fetched_at = os.time(),
+        payload = { counts = { open = 12, done = 0, total = 12 }, tags = {}, items = many_items },
+    },
+}
+local function many_model(rows, worst_case, offset, page, pages)
+    return DashboardModel.build_todos(many_state, {
+        task_rows = rows, task_offset = offset, todos_page = page, todos_pages = pages,
+        status_filter = "open", worst_case = worst_case,
+    })
+end
+local grown_callbacks = {
+    show_parent = {}, plugin_dir = PLUGIN, page = 1,
+    on_status = function() end, on_tag = function() end, on_tag_doc = function() end,
+    on_nav = function() end,
+    model_for = many_model,
+    model_window = function(offset, count, page, pages)
+        return many_model(count, false, offset, page, pages)
+    end,
+}
+local grown_body = TodosBody.build(many_model(6), config, SCREEN_W, SCREEN_H - 100, grown_callbacks)
+assert(grown_body.fits == true, "a list with room for more rows must fit without scrolling")
+assert(grown_body.rows > 6,
+    "the page must grow past the default six rows, got " .. tostring(grown_body.rows))
+assert(grown_body.filler == nil or (grown_body.filler.width or 0) <= 0,
+    "the grown page must absorb the whole viewport")
+assert(grown_body.card and grown_body.card.fill_info == nil, "the grown card must be filled")
+assert(grown_body.pagination and #grown_body.pagination.breaks >= 2,
+    "twelve short rows must pack into more than one page")
+local first_break = grown_body.pagination.breaks[1]
+assert(first_break.offset == 0 and first_break.count == grown_body.rows,
+    "the first break must start at the cursor with the measured row count")
+
+-- A page turn must reuse the cached breaks: no re-measure, same layout.
+local turn_callbacks = {}
+for key, value in pairs(grown_callbacks) do turn_callbacks[key] = value end
+turn_callbacks.pagination = grown_body.pagination
+turn_callbacks.page = 2
+local second_break = grown_body.pagination.breaks[2]
+local turned_body = TodosBody.build(
+    many_model(second_break.count, false, second_break.offset, 2, #grown_body.pagination.breaks),
+    config, SCREEN_W, SCREEN_H - 100, turn_callbacks)
+assert(turned_body.rows == second_break.count and turned_body.probes == 0,
+    "a page turn must reuse the cached breaks without measuring")
+
+-- The view turns pages through the packed breaks: the shell is reused, the
+-- card is swapped in place and no layout is re-measured.
+local paged_view = TodosView:new{
+    config = config, paths = { article_md_path = function() return "/tmp/todos.md" end },
+    actions = actions, article_view = article_view, plugin_dir = PLUGIN,
+}
+paged_view:show({ state = many_state, allow_network = false })
+assert(paged_view.model.todos.pages == #paged_view._pagination.breaks
+    and paged_view.model.todos.pages >= 2, "the view must use the packed page count")
+local first_id = paged_view.model.todos.items[1].id
+local regions_before_turn = #region_updates
+local probes_before_turn = captured_shell.body.probes
+paged_view:_page_by(1)
+assert(paged_view.todos_page == 2 and paged_view.model.todos.page == 2,
+    "a page turn must advance the packed cursor")
+assert(paged_view.model.todos.items[1].id ~= first_id,
+    "the second packed page must start after the first page's rows")
+assert(#region_updates == regions_before_turn + 1,
+    "a page turn must repaint only the swapped card")
+assert(captured_shell.body.probes == probes_before_turn,
+    "a page turn must reuse the cached breaks without measuring")
+
+-- The filler is a single block before the divider + pager: rows keep their
+-- natural spacing and nothing is inserted between them.
+local fill_content = {
+    { tag = "header" }, { tag = "row1" }, { tag = "divider" }, { tag = "row2" },
+    { tag = "divider" }, { tag = "row3" }, { tag = "divider" }, { tag = "pager" },
+    getSize = function() return { w = 10, h = 100 } end,
+}
+local fill_card = {
+    fill_info = { border = 1, padding = 2, has_pager = true },
+    [1] = fill_content,
+}
+TodosCard.apply_fill(fill_card, 160)
+assert(#fill_content == 9, "the fill must insert exactly one spacer")
+assert(fill_content[7].width == 54, "the leftover must stay in one bottom block")
+assert(fill_content[8].tag == "divider" and fill_content[9].tag == "pager",
+    "the divider + pager pair must stay last after the fill")
+assert(fill_card.fill_info == nil, "apply_fill must consume its info")
+
+print("OK todos UI smoke: model=3 tasks nav=3 rows=" .. tostring(#rows)
+    .. " grown=" .. tostring(grown_body.rows) .. " writes=" .. tostring(#writes))
