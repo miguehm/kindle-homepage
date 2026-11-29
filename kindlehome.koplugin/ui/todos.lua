@@ -1,5 +1,4 @@
 -- SPDX-License-Identifier: MIT
-local Device = require("device")
 local NetworkMgr = require("ui/network/manager")
 local UIManager = require("ui/uimanager")
 local ConfirmBox = require("ui/widget/confirmbox")
@@ -14,6 +13,7 @@ local Hnmd = require("lib/hnmd")
 local Logger = require("lib/logger")
 local UiSignature = require("lib/ui_signature")
 local Messages = require("ui/messages")
+local Status = require("lib/status")
 local Refresh = require("lib/refresh")
 local Todos = require("lib/todos")
 local TodosBody = require("ui/todos_body")
@@ -92,49 +92,6 @@ function TodosView:new(opts)
     return o
 end
 
-local function get_clock_state()
-    local ok_time, t = pcall(os.date, "*t")
-    local ok_str, date_str = pcall(os.date, "%A, %B %d, %Y")
-    local ok_hm, time_str = pcall(os.date, "%H:%M")
-    if not (ok_time and t and ok_str and ok_hm) then
-        return "Date unavailable", "Time unavailable"
-    end
-    return date_str, time_str
-end
-
-local function get_battery_state(config)
-    if config and not config:get("show_battery") then return "Battery: hidden" end
-    local ok, powerd = pcall(function() return Device:getPowerDevice() end)
-    if not ok or not powerd then return "Battery: unavailable" end
-    local parts = {}
-    local ok_cap, cap = pcall(function() return powerd:getCapacity() end)
-    if ok_cap and cap ~= nil then table.insert(parts, tostring(cap) .. "%") end
-    local charging = nil
-    if type(powerd.isCharging) == "function" then
-        local ok_c, c = pcall(function() return powerd:isCharging() end)
-        if ok_c then charging = c end
-    elseif type(powerd.is_charging) == "function" then
-        local ok_c, c = pcall(function() return powerd:is_charging() end)
-        if ok_c then charging = c end
-    end
-    if charging == true then
-        table.insert(parts, "charging")
-    elseif charging == false and #parts > 0 then
-        table.insert(parts, "not charging")
-    end
-    if #parts == 0 then return "Battery: unavailable" end
-    return "Battery: " .. table.concat(parts, ", ")
-end
-
-local function get_network_state(config)
-    if config and not config:get("show_network") then return "Network: hidden" end
-    local connected = false
-    local ok_conn, conn = pcall(function() return NetworkMgr:isConnected() end)
-    if ok_conn then connected = conn and true or false end
-    if not connected then return "Network: disconnected" end
-    return "Network: connected"
-end
-
 function TodosView:is_online()
     local ok, conn = pcall(function() return NetworkMgr:isConnected() end)
     return ok and conn and true or false
@@ -173,13 +130,13 @@ end
 
 function TodosView:build_state(opts)
     opts = opts or {}
-    local date_str, time_str = get_clock_state()
+    local date_str, time_str = Status.clock()
     local todos = self:load_sources(opts)
     local state = {
         date = date_str,
         time = time_str,
-        battery = get_battery_state(self.config),
-        network = get_network_state(self.config),
+        battery = Status.battery(self.config),
+        network = Status.network(self.config),
         todos = todos,
         refreshed_at = todos and todos.fetched_at or nil,
         refreshing = opts.refreshing == true,
@@ -788,7 +745,7 @@ function TodosView:_state_for_show(opts)
         -- Returning from another tab: only the clock line can have changed.
         state = {}
         for k, v in pairs(self.last_state) do state[k] = v end
-        state.date, state.time = get_clock_state()
+        state.date, state.time = Status.clock()
         state.refresh_hint = nil
     else
         state = self:build_state(opts)

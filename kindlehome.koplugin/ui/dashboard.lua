@@ -1,5 +1,4 @@
 -- SPDX-License-Identifier: MIT
-local Device = require("device")
 local NetworkMgr = require("ui/network/manager")
 local UIManager = require("ui/uimanager")
 local InfoMessage = require("ui/widget/infomessage")
@@ -10,6 +9,7 @@ local ArticleStore = require("lib/article_store")
 local Refresh = require("lib/refresh")
 local UiState = require("lib/ui_state")
 local UiSignature = require("lib/ui_signature")
+local Status = require("lib/status")
 local WeatherState = require("lib/weather_state")
 local HnmdState = require("lib/hnmd_state")
 local Messages = require("ui/messages")
@@ -42,79 +42,6 @@ function Dashboard:new(opts)
     setmetatable(o, self)
     self.__index = self
     return o
-end
-
-local function get_clock_state()
-    local ok_time, t = pcall(os.date, "*t")
-    local ok_str, date_str = pcall(os.date, "%A, %B %d, %Y")
-    local ok_hm, time_str = pcall(os.date, "%H:%M")
-    if not (ok_time and t and ok_str and ok_hm) then
-        return "Date unavailable", "Time unavailable"
-    end
-    return date_str, time_str
-end
-
-local function get_battery_state(config)
-    if config and not config:get("show_battery") then
-        return "Battery: hidden"
-    end
-    local ok, powerd = pcall(function() return Device:getPowerDevice() end)
-    if not ok or not powerd then
-        return "Battery: unavailable"
-    end
-    local parts = {}
-    local ok_cap, cap = pcall(function() return powerd:getCapacity() end)
-    if ok_cap and cap ~= nil then
-        table.insert(parts, tostring(cap) .. "%")
-    end
-    local charging = nil
-    if type(powerd.isCharging) == "function" then
-        local ok_c, c = pcall(function() return powerd:isCharging() end)
-        if ok_c then charging = c end
-    elseif type(powerd.is_charging) == "function" then
-        local ok_c, c = pcall(function() return powerd:is_charging() end)
-        if ok_c then charging = c end
-    end
-    if charging == true then
-        table.insert(parts, "charging")
-    elseif charging == false and #parts > 0 then
-        table.insert(parts, "not charging")
-    end
-    if #parts == 0 then
-        return "Battery: unavailable"
-    end
-    return "Battery: " .. table.concat(parts, ", ")
-end
-
-local function get_network_state(config)
-    if config and not config:get("show_network") then
-        return "Network: hidden"
-    end
-    local connected = false
-    local ok_conn, conn = pcall(function() return NetworkMgr:isConnected() end)
-    if ok_conn then
-        connected = conn and true or false
-    end
-    if not connected then
-        return "Network: disconnected"
-    end
-    local ssid = nil
-    local ok_info, info = pcall(function()
-        if type(NetworkMgr.getNetworkInfo) == "function" then
-            return NetworkMgr:getNetworkInfo()
-        end
-        if type(NetworkMgr.getCurrentNetwork) == "function" then
-            return NetworkMgr:getCurrentNetwork()
-        end
-        return nil
-    end)
-    if ok_info and type(info) == "table" then
-        ssid = info.ssid or info.SSID
-    end
-    if type(ssid) == "string" and ssid ~= "" then
-        return "Network: connected (" .. ssid .. ")"
-    end
-    return "Network: connected"
 end
 
 function Dashboard:load_weather(opts)
@@ -206,7 +133,7 @@ end
 
 function Dashboard:build_state(opts)
     opts = opts or {}
-    local date_str, time_str = get_clock_state()
+    local date_str, time_str = Status.clock()
     local budget = opts.budget or Refresh.new_budget(self.config and self.config:get("refresh_budget_s") or 20)
     local weather = self:load_weather({ allow_network = opts.allow_network, budget = budget })
     local hn = self:load_hn({ allow_network = opts.allow_network, budget = budget })
@@ -215,8 +142,8 @@ function Dashboard:build_state(opts)
         date = date_str,
         time = time_str,
         date_iso = ok_date and date_iso or nil,
-        battery = get_battery_state(self.config),
-        network = get_network_state(self.config),
+        battery = Status.battery(self.config),
+        network = Status.network(self.config),
         weather = weather,
         hn = hn,
         refreshed_at = latest_fetch(weather, hn),
@@ -701,8 +628,8 @@ end
 function Dashboard:_refresh_clock_state(state)
     state = state or self.last_state
     if not state then return end
-    state.date, state.time = get_clock_state()
-    state.battery = get_battery_state(self.config)
+    state.date, state.time = Status.clock()
+    state.battery = Status.battery(self.config)
 end
 
 function Dashboard:_cancel_tick()

@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: MIT
 local Http = require("lib/http")
 local Hnmd = require("lib/hnmd")
+local Id = require("lib/id")
 local Logger = require("lib/logger")
 
 local Todos = {}
@@ -28,21 +29,9 @@ local function if_match_for(opts)
     return nil
 end
 
--- Deterministic, URL-safe id for idempotent creation (hnmd 1.5.0). The format
--- stays inside the server's ^[A-Za-z0-9_-]{1,64}$ pattern.
-local function new_task_id()
-    local t = tonumber(os.time()) or 0
-    local r = math.random(0, 2147483647)
-    local function pair(n)
-        return string.format("%04x%04x", math.floor(n / 65536) % 65536, n % 65536)
-    end
-    return pair(t) .. pair(r)
-end
-
-math.randomseed((tonumber(os.time()) or 1) + math.floor((os.clock() or 0) * 1000))
-
+-- Deterministic, URL-safe id for idempotent creation (hnmd 1.5.0).
 function Todos.new_task_id()
-    return new_task_id()
+    return Id.new_id()
 end
 
 local function to_str(v)
@@ -584,7 +573,7 @@ function Todos.create(config, text, tags, details, due_date, opts)
     end
     -- hnmd 1.5.0 accepts a client-generated id: a manual retry after a lost
     -- response returns 200 with the stored task instead of creating a duplicate.
-    local payload = { id = new_task_id(), text = text }
+    local payload = { id = Id.new_id(), text = text }
     if type(tags) == "table" and #tags > 0 then payload.tags = tags end
     if details ~= nil then
         if type(details) ~= "string" or #details > 1000 then
