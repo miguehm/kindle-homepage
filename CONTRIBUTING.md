@@ -71,6 +71,28 @@ Versions follow SemVer (`MAJOR.MINOR.PATCH`). The authoritative version is
 `CHANGELOG.md`. Release artifacts are attached to GitHub Releases rather than
 committed to the source tree.
 
+Packaging is automated:
+
+- Every push to `main` runs the gates and uploads
+  `kindlehome.koplugin-v<version>.zip` as a workflow artifact (90 days).
+- Pushing a tag `v<version>` publishes a GitHub Release with the zip and the
+  matching `CHANGELOG.md` section as notes. The tag must equal
+  `v<version>` from `_meta.lua`.
+- `scripts/package.sh` builds the same zip locally from the last commit, so
+  `_meta.lua` and `CHANGELOG.md` must be committed first.
+
+To cut a release:
+
+```bash
+# 1. Bump kindlehome.koplugin/_meta.lua and CHANGELOG.md, commit and push.
+# 2. Tag the commit and push the tag:
+git tag v2.23.0
+git push origin v2.23.0
+```
+
+The release workflow fails (without publishing) when the tag, `_meta.lua` and
+`CHANGELOG.md` disagree.
+
 ## License and conduct
 
 By contributing you agree that your contributions are licensed under the

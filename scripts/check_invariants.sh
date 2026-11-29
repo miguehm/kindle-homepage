@@ -566,6 +566,14 @@ if ! grep -q '_pagination' kindlehome.koplugin/ui/todos.lua \
     fail=1
 fi
 
+# 15) Release packaging reads the version from _meta.lua and the notes from
+#     CHANGELOG.md, so both must agree before a tag can publish.
+version=$(sed -n 's/.*version = "\([^"]*\)".*/\1/p' kindlehome.koplugin/_meta.lua | head -1)
+if [ -z "$version" ] || ! grep -q "^## \[$version\]" CHANGELOG.md; then
+    echo "FAIL: _meta.lua version ($version) must have a matching CHANGELOG.md entry"
+    fail=1
+fi
+
 if [ "$fail" -eq 0 ]; then
     echo "OK: plugin invariants (native scroll bodies, opaque shell, top-level repaint target, menu registration, streamed downloads, safe content root, sharp dashboard widgets, in-dashboard settings, visible pager icons, configurable Top Stories rows and persistent page, ephemeral article HTML, safe image links, todos writes, nav, refresh and details, If-Match/304/identity/pagination, minimum screen updates, viewport-fitted list pages, no cdata nil comparisons)"
 fi
