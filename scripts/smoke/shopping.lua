@@ -763,8 +763,26 @@ assert(frescos and type(frescos.on_tap) == "function", "aisle chip missing")
 assert(frescos.on_hold == nil, "shopping chips must not offer a Markdown long press")
 frescos:onTapChip()
 assert(captured_shell.body.model.shopping.active_tag == "frescos", "aisle chip must filter")
+-- Creating inside an aisle filter seeds the Tags field with that aisle; the
+-- item name, quantity and price stay empty.
+local dialogs_before_seed = #dialogs
+view:add_item()
+local seeded_dialog = dialogs[dialogs_before_seed + 1]
+assert(seeded_dialog and seeded_dialog:getFields()[4] == "frescos",
+    "creating inside #frescos must prefill the Tags field")
+local seeded_fields = seeded_dialog:getFields()
+assert(seeded_fields[1] == "" and seeded_fields[2] == "" and seeded_fields[3] == "",
+    "a new item must not seed name, quantity or price")
+view.tag_filter = "__untagged__"
+view:add_item()
+assert(dialogs[#dialogs]:getFields()[4] == "",
+    "the untagged pseudo-filter must not seed an aisle")
+view.tag_filter = "frescos"
 chip("No filter: 4"):onTapChip()
 assert(captured_shell.body.model.shopping.active_tag == "", "No filter must clear the aisle")
+view:add_item()
+assert(dialogs[#dialogs]:getFields()[4] == "",
+    "No filter must leave the Tags field empty")
 
 -- Add: five fields, due presets, note modal and create payload.
 icon("plus"):onTapIcon()

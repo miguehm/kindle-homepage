@@ -400,6 +400,19 @@ if grep -q 'book.opened' kindlehome.koplugin/ui/widget/tag_chips.lua; then
     echo "FAIL: tag filter chips must not render a book icon"
     fail=1
 fi
+# A new task/item is created inside the active tag/aisle filter; the "Untagged"
+# pseudo-filter ("__untagged__", rejected by the server's tag pattern) and
+# "No filter" leave the Tags field empty.
+if ! grep -q 'function DashboardModel.filter_tag_seed' kindlehome.koplugin/lib/dashboard_model.lua \
+        || ! grep -q 'DashboardModel.filter_tag_seed(self.tag_filter, Todos.parse_tags)' \
+            kindlehome.koplugin/ui/todos.lua \
+        || ! grep -q 'DashboardModel.filter_tag_seed(self.tag_filter, Shopping.parse_tags)' \
+            kindlehome.koplugin/ui/shopping.lua \
+        || ! grep -q 'self:_new_task_tags()' kindlehome.koplugin/ui/todos.lua \
+        || ! grep -q 'self:_new_item_tags()' kindlehome.koplugin/ui/shopping.lua; then
+    echo "FAIL: creating inside a tag/aisle filter must seed the Tags field (Untagged excluded)"
+    fail=1
+fi
 if grep -rn 'Http\.' --include='*.lua' kindlehome.koplugin/ui >/dev/null; then
     echo "FAIL: ui/ must not call Http directly (go through lib/todos or article_store)"
     fail=1
@@ -589,6 +602,6 @@ if [ -z "$version" ] || ! grep -q "^## \[$version\]" CHANGELOG.md; then
 fi
 
 if [ "$fail" -eq 0 ]; then
-    echo "OK: plugin invariants (native scroll bodies, opaque shell, top-level repaint target, menu registration, streamed downloads, safe content root, sharp dashboard widgets, in-dashboard settings, visible pager icons, configurable Top Stories rows and persistent page, ephemeral article HTML, safe image links, todos writes, nav, refresh and row actions, If-Match/304/identity/pagination, minimum screen updates, viewport-fitted list pages, no cdata nil comparisons)"
+    echo "OK: plugin invariants (native scroll bodies, opaque shell, top-level repaint target, menu registration, streamed downloads, safe content root, sharp dashboard widgets, in-dashboard settings, visible pager icons, configurable Top Stories rows and persistent page, ephemeral article HTML, safe image links, todos writes, nav, refresh and row actions, filter-seeded creates, If-Match/304/identity/pagination, minimum screen updates, viewport-fitted list pages, no cdata nil comparisons)"
 fi
 exit "$fail"

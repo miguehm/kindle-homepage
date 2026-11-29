@@ -712,8 +712,26 @@ assert(#dirty_calls > repaints_before_filter
 assert(dirty_calls[#dirty_calls].region.h > 0
     and dirty_calls[#dirty_calls].region.h <= SCREEN_H - 100,
     "the filter repaint must stay inside the body")
+-- Creating inside a tag filter seeds the Tags field with that tag so it never
+-- has to be retyped; the Task field stays empty and the focus is unchanged.
+local dialogs_before_seed = #dialogs
+view:add_task()
+local seeded_dialog = dialogs[dialogs_before_seed + 1]
+assert(seeded_dialog and seeded_dialog:getFields()[2] == "casa",
+    "creating inside #casa must prefill the Tags field")
+assert(seeded_dialog:getFields()[1] == "", "the Task field must stay empty on create")
+-- The "Untagged" pseudo-filter is not a tag: "__untagged__" fails the server's
+-- TAG_PATTERN and would be rejected on save.
+view.tag_filter = "__untagged__"
+view:add_task()
+assert(dialogs[#dialogs]:getFields()[2] == "",
+    "the untagged pseudo-filter must not seed a tag")
+view.tag_filter = "casa"
 chip("No filter: 2"):onTapChip()
 assert(#captured_shell.body.model.todos.items == 2, "No filter must clear the tag filter")
+view:add_task()
+assert(dialogs[#dialogs]:getFields()[2] == "",
+    "No filter must leave the Tags field empty")
 
 local plus = nil
 for _, widget in ipairs(tap_icons) do
