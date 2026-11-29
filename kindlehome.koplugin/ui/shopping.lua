@@ -261,7 +261,9 @@ function ShoppingView:_edit_note(current, on_save)
 end
 
 -- fields: { text, tags, details, due_date, quantity, unit, price_minor }
-function ShoppingView:prompt_item(title, item, on_save)
+-- `initial_tags` (optional) seeds the Tags field on create, when there is no
+-- item yet; editing keeps the item's own tags.
+function ShoppingView:prompt_item(title, item, on_save, initial_tags)
     item = item or {}
     local details_value = tostring(item.details or "")
     local dialog
@@ -378,7 +380,7 @@ function ShoppingView:prompt_item(title, item, on_save)
             },
             {
                 description = _("Tags (optional)"),
-                text = table.concat(item.tags or {}, " "),
+                text = initial_tags or table.concat(item.tags or {}, " "),
                 hint = _("Space or comma separated; #optional"),
             },
             {
@@ -484,13 +486,20 @@ function ShoppingView:apply_write(run, success_key, mutation, success_text)
     return true
 end
 
+-- A new item is born in the aisle the user is looking at: with "#frescos"
+-- filtered the Tags field starts as "frescos"; "No filter" and the "Untagged"
+-- pseudo-filter leave it empty.
+function ShoppingView:_new_item_tags()
+    return DashboardModel.filter_tag_seed(self.tag_filter, Shopping.parse_tags)
+end
+
 function ShoppingView:add_item()
     self:prompt_item(_("New item"), nil, function(fields)
         if fields.text == "" then return false, Messages.for_kind("shopping_invalid_text") end
         return self:apply_write(function()
             return Shopping.create(self.config, fields)
         end, "shopping_created", { kind = "create" }), nil
-    end)
+    end, self:_new_item_tags())
 end
 
 function ShoppingView:edit_item(id)

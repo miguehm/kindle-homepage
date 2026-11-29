@@ -356,8 +356,15 @@ function TodosView:apply_write(run, success_key, mutation)
     return true
 end
 
+-- A new task is born inside the tag the user is looking at: with "#dev"
+-- filtered the Tags field starts as "dev"; "No filter" and the "Untagged"
+-- pseudo-filter leave it empty.
+function TodosView:_new_task_tags()
+    return DashboardModel.filter_tag_seed(self.tag_filter, Todos.parse_tags)
+end
+
 function TodosView:add_task()
-    self:prompt_task(_("New task"), "", "", "", "", function(text, tags, details, due)
+    self:prompt_task(_("New task"), "", self:_new_task_tags(), "", "", function(text, tags, details, due)
         if text == "" then return false, Messages.for_kind("todos_invalid_text") end
         local err = details_error(details)
         if err then return false, err end

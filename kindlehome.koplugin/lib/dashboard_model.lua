@@ -317,6 +317,19 @@ end
 
 local UNTAGGED_FILTER = "__untagged__"
 
+-- Tag (TODO'S) or aisle (SHOPPING) a "new" editor starts from: the active
+-- filter, unless it is the untagged pseudo-filter or does not parse as exactly
+-- one valid tag ("__untagged__" starts with "_", so the server would reject
+-- it). Returns the canonical tag without "#", the same shape the edit path
+-- seeds the field with. An empty filter keeps the field empty.
+function DashboardModel.filter_tag_seed(filter, parse_tags)
+    if type(filter) ~= "string" or filter == "" then return "" end
+    if filter == UNTAGGED_FILTER then return "" end
+    local parsed = type(parse_tags) == "function" and parse_tags(filter) or nil
+    if type(parsed) ~= "table" or #parsed ~= 1 then return "" end
+    return parsed[1]
+end
+
 local function detail_preview(details)
     details = tostring(details or "")
     if details == "" then return nil end
