@@ -25,7 +25,7 @@ jobs:
       version: ${{ steps.meta.outputs.version }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: Read version from _meta.lua
         id: meta
         run: |
@@ -42,7 +42,7 @@ jobs:
       - name: Build zip
         run: ./scripts/package.sh
       - name: Upload artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: kindlehome.koplugin-v${{ steps.meta.outputs.version }}
           path: kindlehome.koplugin-v${{ steps.meta.outputs.version }}.zip
@@ -58,9 +58,9 @@ jobs:
       contents: write
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: Download artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: kindlehome.koplugin-v${{ needs.package.outputs.version }}
       - name: Extract release notes from CHANGELOG
