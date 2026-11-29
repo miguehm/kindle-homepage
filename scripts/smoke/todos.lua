@@ -619,7 +619,7 @@ nav_cells[1]:onTapNavCell()
 assert(dispatched[#dispatched].id == "nav" and dispatched[#dispatched].ctx.tab == "dashboard", "nav to dashboard failed")
 assert(dispatched[#dispatched].ctx.from == "todos", "nav origin missing")
 nav_cells[3]:onTapNavCell()
-assert(dispatched[#dispatched].ctx.tab == "store", "store must stay a placeholder")
+assert(dispatched[#dispatched].ctx.tab == "shopping", "the third tab must be SHOPPING")
 
 local function glyph(text)
     for _, input in ipairs(inputs) do

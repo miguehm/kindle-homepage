@@ -433,7 +433,7 @@ if ! grep -q 'UI_UPDATES_BEFORE_FULL = 8' kindlehome.koplugin/ui/shell.lua \
     echo "FAIL: Shell must swap bodies in place with a regional ui refresh and periodic full"
     fail=1
 fi
-for view in dashboard todos; do
+for view in dashboard todos shopping; do
     if ! grep -q 'UiSignature' "kindlehome.koplugin/ui/$view.lua" \
             || ! grep -q '_painted_signature' "kindlehome.koplugin/ui/$view.lua" \
             || ! grep -q 'force_full' "kindlehome.koplugin/ui/$view.lua"; then
@@ -453,6 +453,68 @@ fi
 if grep -rnE '(background|color|fgcolor|bgcolor)[[:space:]]*[~=]=[[:space:]]*nil' --include='*.lua' \
         kindlehome.koplugin/ui kindlehome.koplugin/lib >/dev/null; then
     echo "FAIL: never compare a Blitbuffer color with nil (cdata __eq raises on device)"
+    fail=1
+fi
+
+# 13) SHOPPING module: JSON-only since hnmd contract 1.9.0 (/shopping.md,
+#     /shopping/tags/{tag}.md and /shopping/top were retired), aisle grouping
+#     in the native card, and the same write semantics as TODO'S.
+if ! grep -q 'function Shopping.fetch_index' kindlehome.koplugin/lib/shopping.lua \
+        || ! grep -q 'function Shopping.merge_payload' kindlehome.koplugin/lib/shopping.lua \
+        || ! grep -q 'function Shopping.checkout' kindlehome.koplugin/lib/shopping.lua \
+        || ! grep -q 'function Shopping.clear_purchased' kindlehome.koplugin/lib/shopping.lua \
+        || ! grep -q 'function Shopping.bulk_create' kindlehome.koplugin/lib/shopping.lua \
+        || ! grep -q 'if_match_for' kindlehome.koplugin/lib/shopping.lua \
+        || ! grep -q 'function ShoppingState.apply' kindlehome.koplugin/lib/shopping_state.lua \
+        || ! grep -q 'shopping_ttl_minutes' kindlehome.koplugin/lib/config.lua \
+        || ! grep -q 'shopping_timezone' kindlehome.koplugin/lib/config.lua \
+        || ! grep -q 'shopping_due_soon_days' kindlehome.koplugin/lib/config.lua \
+        || ! grep -q 'function DashboardModel.build_shopping' kindlehome.koplugin/lib/dashboard_model.lua \
+        || ! grep -q 'function ShoppingCard.apply_fill' kindlehome.koplugin/ui/widget/shopping_card.lua \
+        || ! grep -q 'kh:shopping:' kindlehome.koplugin/ui/shopping.lua \
+        || ! grep -q 'ButtonDialog' kindlehome.koplugin/ui/shopping.lua \
+        || ! grep -q 'function ShoppingView:apply_write' kindlehome.koplugin/ui/shopping.lua \
+        || ! grep -q 'revision = item.revision' kindlehome.koplugin/ui/shopping.lua \
+        || ! grep -q 'getShopping' kindlehome.koplugin/main.lua \
+        || ! grep -q 'ShoppingCard.apply_fill(card' kindlehome.koplugin/ui/shopping_body.lua; then
+    echo "FAIL: SHOPPING module wiring incomplete"
+    fail=1
+fi
+if ! grep -q 'shopping = "SHOPPING"' kindlehome.koplugin/ui/widget/bottom_nav.lua \
+        || ! grep -q '{ "dashboard", "todos", "shopping" }' kindlehome.koplugin/lib/dashboard_model.lua \
+        || [ ! -f kindlehome.koplugin/assets/icons/nav/shopping.svg ] \
+        || [ ! -f kindlehome.koplugin/assets/icons/nav/shopping-inverse.svg ] \
+        || [ ! -f kindlehome.koplugin/assets/icons/action/more.svg ] \
+        || ! grep -q 'Theme.icon_file(plugin_dir, "action", "more")' kindlehome.koplugin/ui/widget/shopping_card.lua; then
+    echo "FAIL: the STORE placeholder must be replaced by the SHOPPING tab"
+    fail=1
+fi
+# The backend retired these routes in 1.9.0: the client must never call them.
+# Only quoted request paths count; the module comments may name the removed
+# routes while documenting the migration.
+if grep -rnE '"/shopping\.md|"/shopping/top|"/v1/shopping\.md|shopping%.[mM][dD]"' \
+        --include='*.lua' kindlehome.koplugin >/dev/null; then
+    echo "FAIL: shopping is JSON-only (1.9.0 removed /shopping.md, /shopping/top)"
+    fail=1
+fi
+if grep -rn '"dashboard", "todos", "store"' --include='*.lua' kindlehome.koplugin >/dev/null; then
+    echo "FAIL: the store placeholder tab must be gone"
+    fail=1
+fi
+if grep -q 'article_store\|article_view\|Hnmd.download_article' kindlehome.koplugin/ui/shopping.lua \
+        || ! grep -q 'items' kindlehome.koplugin/ui/widget/shopping_card.lua; then
+    echo "FAIL: SHOPPING must render from the JSON index (no document chain)"
+    fail=1
+fi
+# The server owns the currency (MXN since 1.9.0): it is read from responses,
+# never sent (additionalProperties: false) and never defaulted to EUR locally.
+if ! grep -q 'MXN = "\$"' kindlehome.koplugin/lib/dashboard_model.lua \
+        || grep -q 'or "EUR"' kindlehome.koplugin/lib/shopping.lua \
+        || grep -q 'body.currency' kindlehome.koplugin/lib/shopping.lua \
+        || ! grep -q 'currency_mode = "server"' kindlehome.koplugin/lib/shopping.lua \
+        || ! grep -q 'currency_cache_ok' kindlehome.koplugin/lib/shopping_state.lua \
+        || ! grep -q 'price_minor' kindlehome.koplugin/lib/shopping.lua; then
+    echo "FAIL: shopping currency must come from the server response (MXN, read-only)"
     fail=1
 fi
 

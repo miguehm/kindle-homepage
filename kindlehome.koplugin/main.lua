@@ -51,6 +51,12 @@ function KindleHome:init()
         title = _("Kindle Home: TODO'S"),
         general = true,
     })
+    Dispatcher:registerAction("kindlehome_show_shopping", {
+        category = "none",
+        event = "KindlehomeShowShopping",
+        title = _("Kindle Home: SHOPPING"),
+        general = true,
+    })
     self.ui.menu:registerToMainMenu(self)
 end
 
@@ -154,8 +160,13 @@ function KindleHome:registerActions()
         -- skip the WiFi prompt and the modal spinner.
         local auto = ctx and ctx.auto == true
         local user_initiated = (not auto) and ctx and (src == "dashboard" or src == "todos"
-            or src == "dispatcher" or ctx.user_initiated)
-        local view = src == "todos" and self:getTodos() or nil
+            or src == "shopping" or src == "dispatcher" or ctx.user_initiated)
+        local view = nil
+        if src == "todos" then
+            view = self:getTodos()
+        elseif src == "shopping" then
+            view = self:getShopping()
+        end
         self:request_dashboard_refresh({
             view = view, user_initiated = user_initiated,
             reset_page = user_initiated, allow_network = ctx and ctx.allow_network,
@@ -176,19 +187,29 @@ function KindleHome:registerActions()
             self:getTodos():close()
             return
         end
+        if src == "shopping" then
+            self:getShopping():close()
+            return
+        end
         self:getDashboard():close()
     end)
     self.actions:register("nav", function(ctx, _, arg)
         local tab = arg or (ctx and ctx.tab)
         -- Tab switches reuse the open Shell (one "ui" refresh, no flash) and
         -- each view's in-memory state (no cache reload from disk).
+        -- Older links/gestures still say "store"; the tab is now SHOPPING.
+        if tab == "store" then tab = "shopping" end
         if tab == "todos" then
-            local shell = self.dashboard and self.dashboard:release() or nil
+            local shell = self:_release_visible_view({ "dashboard", "shopping" })
             self:getTodos():show({ allow_network = false, reuse_state = true, shell = shell })
+        elseif tab == "shopping" then
+            local shell = self:_release_visible_view({ "dashboard", "todos" })
+            self:getShopping():show({ allow_network = false, reuse_state = true, shell = shell })
         elseif tab == "dashboard" then
-            local shell = self.todos_view and self.todos_view:release() or nil
+            local shell = self:_release_visible_view({ "todos", "shopping" })
             self:getDashboard():show({ allow_network = false, reuse_state = true, shell = shell })
         else
+            Logger.warn("main", "unknown_tab", { tab = tostring(tab) })
             UIManager:show(InfoMessage:new{
                 text = Messages.for_kind("coming_soon", "Coming soon."), timeout = 4,
             })
@@ -240,6 +261,19 @@ function KindleHome:getDashboard()
     return self.dashboard
 end
 
+-- Only one view owns the open Shell at a time: take it from whichever view is
+-- on screen so a tab switch reuses it instead of closing and reopening.
+function KindleHome:_release_visible_view(names)
+    local views = { dashboard = self.dashboard, todos = self.todos_view, shopping = self.shopping_view }
+    for _, name in ipairs(names) do
+        local view = views[name]
+        if view and view.widget then
+            return view:release()
+        end
+    end
+    return nil
+end
+
 function KindleHome:getTodos()
     if not self.todos_view then
         local TodosView = dofile(self.path .. "/ui/todos.lua")
@@ -255,8 +289,39 @@ function KindleHome:getTodos()
     return self.todos_view
 end
 
+function KindleHome:getShopping()
+    if not self.shopping_view then
+        local ShoppingView = dofile(self.path .. "/ui/shopping.lua")
+        self.shopping_view = ShoppingView:new{
+            config = self.config,
+            paths = self.paths,
+            actions = self.actions,
+            plugin_dir = self.path,
+        }
+        Logger.info("main", "shopping_view_created")
+    end
+    return self.shopping_view
+end
+
+function KindleHome:onKindlehomeShowShopping()
+    if self.dashboard and self.dashboard.widget then self.dashboard:close() end
+    if self.todos_view and self.todos_view.widget then self.todos_view:close() end
+    self:getShopping():show({ allow_network = false })
+    if self.config:get("refresh_on_open") then
+        UIManager:scheduleIn(0.5, function()
+            if Refresh.is_in_progress() then return end
+            self:request_dashboard_refresh({
+                view = self:getShopping(), user_initiated = true, indicator = false,
+                allow_network = is_online(),
+            })
+        end)
+    end
+    return true
+end
+
 function KindleHome:onKindlehomeShowTodos()
     if self.dashboard and self.dashboard.widget then self.dashboard:close() end
+    if self.shopping_view and self.shopping_view.widget then self.shopping_view:close() end
     self:getTodos():show({ allow_network = false })
     if self.config:get("refresh_on_open") then
         UIManager:scheduleIn(0.5, function()
@@ -275,6 +340,7 @@ function KindleHome:onKindlehomeShowDashboard()
     -- Always paint cached state first so opening never blocks on network; the
     -- optional refresh runs afterwards, outside this paint.
     if self.todos_view and self.todos_view.widget then self.todos_view:close() end
+    if self.shopping_view and self.shopping_view.widget then self.shopping_view:close() end
     self:getDashboard():show({ allow_network = false })
     if self.config:get("refresh_on_open") then
         UIManager:scheduleIn(0.5, function()

@@ -46,6 +46,7 @@ end
 local function refresh_dashboard(main_instance)
     refresh_open_view(main_instance, main_instance and main_instance.getDashboard, "dashboard")
     refresh_open_view(main_instance, main_instance and main_instance.getTodos, "todos")
+    refresh_open_view(main_instance, main_instance and main_instance.getShopping, "shopping")
 end
 
 local function mask_key(key)
@@ -201,20 +202,31 @@ function Menus:edit_int(config, key, title, hint, minv, maxv, label, on_done)
     end, { input_type = "number" })
 end
 
-function Menus:edit_todos_timezone(config, on_done)
-    prompt_text(_("TODO'S timezone (IANA)"), config:get("todos_timezone") or "",
+-- Shared by TODO'S and SHOPPING: both send the name as `tz` to their index.
+function Menus:edit_timezone(config, key, title, success, on_done)
+    prompt_text(title, config:get(key) or "",
         "Europe/Madrid (empty = server)", function(raw)
         local value = tostring(raw or ""):match("^%s*(.-)%s*$") or ""
         if value ~= "" and (#value > 64 or not value:match("^[%w%+%-_/]+$")
                 or value:sub(1, 1) == "/" or value:sub(-1) == "/" or value:find("//", 1, true)) then
             return false, _("Use an IANA name such as Europe/Madrid, or leave empty.")
         end
-        config:set("todos_timezone", value)
+        config:set(key, value)
         config:flush()
-        Logger.info("menus", "todos_timezone_saved", { set = value ~= "" })
+        Logger.info("menus", "timezone_saved", { key = key, set = value ~= "" })
         if on_done then on_done() end
-        return true, _("TODO'S timezone saved.")
+        return true, success
     end)
+end
+
+function Menus:edit_todos_timezone(config, on_done)
+    return Menus:edit_timezone(config, "todos_timezone", _("TODO'S timezone (IANA)"),
+        _("TODO'S timezone saved."), on_done)
+end
+
+function Menus:edit_shopping_timezone(config, on_done)
+    return Menus:edit_timezone(config, "shopping_timezone", _("SHOPPING timezone (IANA)"),
+        _("SHOPPING timezone saved."), on_done)
 end
 
 function Menus:show_hnmd_status(config)
@@ -497,6 +509,40 @@ function Menus:settings_items(main_instance)
                         help_text = _("Set the Kindle clock to the same timezone so due-date presets and counters match the server."),
                         callback = function()
                             Menus:edit_todos_timezone(config, function() refresh_dashboard(main_instance) end)
+                        end,
+                    },
+                },
+            },
+            {
+                text = _("SHOPPING"),
+                sub_item_table = {
+                    {
+                        text_func = function() return _("SHOPPING enabled: ") .. bool_text(config:get("shopping_enabled")) end,
+                        keep_menu_open = true,
+                        checked_func = function() return config:get("shopping_enabled") and true or false end,
+                        callback = function()
+                            config:set("shopping_enabled", not config:get("shopping_enabled")); config:flush(); refresh_dashboard(main_instance)
+                        end,
+                    },
+                    preset_menu(config, "shopping_ttl_minutes",
+                        function() return _("Update every: ") .. minutes_label(tonumber(config:get("shopping_ttl_minutes")) or 5) end,
+                        { 1, 5, 15, 60 }, minutes_label,
+                        function() Menus:edit_int(config, "shopping_ttl_minutes", _("SHOPPING TTL (minutes)"), "5", 1, 10080, _("SHOPPING TTL"), function() refresh_dashboard(main_instance) end) end,
+                        function() refresh_dashboard(main_instance) end),
+                    {
+                        text_func = function() return _("Due soon window (days): ") .. tostring(config:get("shopping_due_soon_days")) end,
+                        keep_menu_open = true,
+                        callback = function() Menus:edit_int(config, "shopping_due_soon_days", _("Due soon window (days)"), "3", 1, 30, _("Due soon"), function() refresh_dashboard(main_instance) end) end,
+                    },
+                    {
+                        text_func = function()
+                            local tz = config:get("shopping_timezone") or ""
+                            return _("SHOPPING timezone: ") .. (tz == "" and _("server (UTC)") or tz)
+                        end,
+                        keep_menu_open = true,
+                        help_text = _("Set the Kindle clock to the same timezone so due-date presets and counters match the server."),
+                        callback = function()
+                            Menus:edit_shopping_timezone(config, function() refresh_dashboard(main_instance) end)
                         end,
                     },
                 },

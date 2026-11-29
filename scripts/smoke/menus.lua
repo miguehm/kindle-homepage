@@ -343,6 +343,21 @@ for _, item in ipairs(tab) do
     if item.text == "TODO'S" then todos_menu = item.sub_item_table end
 end
 assert(todos_menu, "TODO'S settings missing")
+local shopping_menu
+for _, item in ipairs(tab) do
+    if item.text == "SHOPPING" then shopping_menu = item.sub_item_table end
+end
+assert(shopping_menu, "SHOPPING settings missing")
+local shopping_enabled, shopping_due, shopping_tz
+for _, item in ipairs(shopping_menu) do
+    local label = type(item.text_func) == "function" and item.text_func() or ""
+    if label:match("^SHOPPING enabled:") then shopping_enabled = item end
+    if label:match("^Due soon window") then shopping_due = item end
+    if label:match("^SHOPPING timezone:") then shopping_tz = item end
+end
+assert(shopping_enabled and shopping_due and shopping_tz and shopping_tz.keep_menu_open,
+    "SHOPPING settings must expose enabled, due-soon window and timezone")
+
 local due_entry
 for _, item in ipairs(todos_menu) do
     if type(item.text_func) == "function" and item.text_func():match("^Due soon window") then

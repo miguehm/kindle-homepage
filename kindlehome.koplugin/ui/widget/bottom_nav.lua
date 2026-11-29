@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: MIT
--- Fixed bottom navigation. DASHBOARD and TODO'S switch views; STORE is still
--- a placeholder that reports "Coming soon" and never changes the active tab.
+-- Fixed bottom navigation. DASHBOARD, TODO'S and SHOPPING switch views; the
+-- open Shell is handed over so a tab switch costs one regional repaint.
 local Device = require("device")
 local Blitbuffer = require("ffi/blitbuffer")
 local CenterContainer = require("ui/widget/container/centercontainer")
@@ -23,12 +23,12 @@ local Screen = Device.screen
 local LABELS = {
     dashboard = "DASHBOARD",
     todos = "TODO'S",
-    store = "STORE",
+    shopping = "SHOPPING",
 }
 local FALLBACK_ICONS = {
     dashboard = "home",
     todos = "notice-info",
-    store = "appbar.filebrowser",
+    shopping = "appbar.filebrowser",
 }
 
 local NavCell = InputContainer:extend{
@@ -109,7 +109,7 @@ local BottomNav = InputContainer:extend{
 function BottomNav:init()
     self.show_parent = self.show_parent or self
     local config = self.config
-    local tabs = self.tabs or { "dashboard", "todos", "store" }
+    local tabs = self.tabs or { "dashboard", "todos", "shopping" }
     local width = Screen:getWidth()
     local hairline = Theme.hairline(config)
     local height = Theme.px(config, "nav_h")
