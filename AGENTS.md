@@ -26,8 +26,37 @@ Scope: `kindlehome.koplugin/` (KOReader plugin, Kindle e-ink target). Desktop KO
 ## Config
 - Centralize defaults/validation/sanitization in `lib/config.lua` (`LuaSettings`, `<settings dir>/kindlehome.lua`). Out-of-range/invalid values fall back to defaults.
 
-## hnmd 1.5.0 contract
-- Every `PATCH`/`DELETE` of a task must send `If-Match` with the stored `revision` (strong `"N"` validator). Never silently retry a `412`: refresh the list and let the user repeat the action. `428` means the local task has no usable revision.
+## hnmd 2.0.0 TODO contract
+- `/v1/todos` must return `schema_version: 2`; a v1 server is not supported by
+  the 3.x plugin. A cached TODO payload whose `schema_version` is not 2 must be
+  dropped and refetched, never painted as a flat fallback.
+- Tasks have **one** hierarchy level. `parent_id: null` is a root; a subtask
+  points to a root and cannot have children. `position` is the manual sibling
+  order. `children_total/open/done` are read-only server progress values.
+- Do not reorder tasks by due date/tag on the path that renders TODO'S; the
+  server's `sort=position` order is authoritative. `sort=due` is only a legacy
+  fallback.
+- Create subtasks with `POST /todos/tasks` and `parent_id`. Move/reparent with
+  `POST /todos/tasks/{id}/move` and `{parent_id, position}`; `parent_id: null`
+  must be encoded as JSON `null`, and the request needs `If-Match`.
+- Every `PATCH`/`DELETE`/`move` of a task must send `If-Match` with the stored
+  `revision` (strong `"N"` validator). Never silently retry a `412`: refresh
+  the list and let the user repeat the action. `428` means the local task has
+  no usable revision.
+- Deleting a task with children returns `409 has_children`; the UI must ask
+  the user to delete the subtasks first. There is no client-side cascade.
+- Marking a root done does not change its children; show progress instead of
+  inventing derived done states.
+- Tag/status filters are strict. A matching child whose parent is filtered out
+  is shown as a root of that view; a parent never implies tags for its children.
+- Creating a subtask **prefills** the editable Tags field with the parent's
+  tags first, then the active tag filter if it still fits (deduplicated, max
+  10). This is a creation-time copy, not backend inheritance: clearing a tag
+  prevents it from being sent, and later parent tag edits do not propagate.
+- After any successful write, keep the optimistic merge for open/done/total,
+  tag counters and the affected parent's progress only. Never recompute
+  `children_*` from a partial item window; preserve the server's global values
+  and apply deltas to the affected parent.
 - A `304` from `/v1/top` (or an article) is a successful revalidation: keep the cached payload/local Markdown and only refresh `fetched_at`. Never delete a local `.md` because of `304`, `404` or a network error.
 - Do not negotiate gzip: send `Accept-Encoding: identity`. The Kindle HTTP path has no inflate step and validates `Content-Length` against received bytes.
 - `/v1/todos` pagination: request `limit=500`, follow `next_offset` while `has_more`, cap at three pages, dedupe by `id`, and keep the server's global counters when `partial`. `truncated` means a 128 KiB byte trim, not "more pages".
@@ -45,7 +74,7 @@ Scope: `kindlehome.koplugin/` (KOReader plugin, Kindle e-ink target). Desktop KO
 
 ## Quality
 - No dead code; no silent broad exception swallowing that hides corruption/state bugs.
-- Row actions in TODO'S and SHOPPING: the row body opens the read-only view (`TodosView:view_task` / `ShoppingView:view_item`) and the pencil is the only way into the editor. Never reintroduce a per-row "details"/eye icon: the view must always render (status, the row's meta line and the full note or `No notes.`), so tapping a row can never dead-end in a notice.
+- Row actions in TODO'S and SHOPPING: the row body opens the read-only view (`TodosView:view_task` / `ShoppingView:view_item`) and the pencil is the only way into the editor. Never reintroduce a per-row "details"/eye icon: the view must always render (status, the row's meta line and the full note or `No notes.`), so tapping a row can never dead-end in a notice. TODO'S adds a More action for hierarchy/order (Add subtask, Move up/down, Make subtask, Change parent, Make top-level); More never opens the existing-task editor, and Delete stays behind `ConfirmBox`.
 - Completed tasks and purchased items show an absolute `Done`/`Bought` stamp at the start of the muted meta line (`Done 27 Nov, 14:00`), from the server's `done_at`/`purchased_at`: device-local time, `ui_clock_24h`, year only when it differs from the current one. Never invent a stamp for a missing/invalid timestamp, never use a per-row icon, and keep the 12/24 h setting in the row-cache key.
 - Creating inside a filter seeds the tag: `DashboardModel.filter_tag_seed` fills the Tags field of a new TODO'S task / SHOPPING item with the active `#tag`/aisle chip (canonical, no `#`). "No filter" and the "Untagged" pseudo-filter (`__untagged__`, rejected by the server's tag pattern) leave it empty. The seed is editable text and is never applied when editing an existing row.
 - List pages (TODO'S and SHOPPING) are packed by real height through `lib/render/list_fit.lua`: each page starts at a cursor and grows until the next real row (with its `details` and, in shopping, its aisle header) no longer fits. The leftover is one block before the pager, never space between rows, and the breaks are cached by layout key. Never reintroduce a hard-coded row cap, a `page_size > 10` clamp in the model, or an inter-row filler.

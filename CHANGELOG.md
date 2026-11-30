@@ -1,5 +1,34 @@
 # Changelog
 
+## [3.0.0] - 2026-11-30
+
+### Changed
+- **TODO'S now uses the hnmd 2.0.0 contract.** The plugin reads
+  `schema_version: 2`, `parent_id`, `position` and the derived
+  `children_total/open/done` fields. A cached 1.x TODO payload is removed and
+  refetched; an older server is rejected with a clear contract message instead
+  of a flat list.
+- **One level of subtasks.** Root tasks can own subtasks; child rows are
+  indented by one gutter and a root's meta line shows `done/total subtasks`.
+  Subtasks do not inherit tags, and marking a root done does not change its
+  children.
+- **Manual order.** The server's `sort=position` order is authoritative; local
+  writes preserve it instead of sorting by due date. The row **More** action
+  adds *Add subtask*, *Move up*, *Move down*, *Make subtask*, *Change parent*
+  and *Make top-level* as applicable. Every move sends `If-Match`.
+- **Parent deletion is blocked** when subtasks exist (`409 has_children`); the
+  UI asks the user to delete them first. No cascade is performed.
+- **Creating a subtask prefills its Tags field** with the parent's tags first,
+  then the active tag filter if it fits (deduplicated, max 10). The field stays
+  editable: this is a creation-time copy, not persistent inheritance, and
+  later parent tag edits do not propagate.
+- **Filters stay a forest.** A matching child whose parent is filtered out is
+  shown as a root; a parent never implies tags for its children.
+
+### Breaking
+- The plugin requires hnmd 2.0.0. It cannot read `schema_version: 1` TODO
+  payloads; downgrading the server requires clearing the TODO cache.
+
 ## [2.26.0] - 2026-11-30
 
 ### Changed

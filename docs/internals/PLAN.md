@@ -1268,3 +1268,37 @@ Pendiente en PW5: abrir **Account & server**, comprobar la etiqueta *Device
 token*, pegar un token generado desde Kh → Devices, verificar Top Stories,
 TODO'S y SHOPPING, y confirmar que el `401` tras revocar muestra el mensaje
 nuevo.
+
+## Fase 29 — Migración TODO'S a hnmd 2.0.0 (2026-11-30)
+
+Estado: implementada en repo; verificación en PW5 pendiente.
+
+- `lib/todos.lua`: `API_VERSION=2`, `parent_id/position/children_*`, orden
+  forestal, `create` con `parent_id`, `move` con `If-Match` y `JSON null`,
+  `has_children` y árbol de payloads parciales.
+- `lib/todos_state.lua`: descarta cacheados con `payload.schema_version != 2`
+  antes de pintar TODO'S.
+- `lib/dashboard_model.lua`: filas con profundidad/progreso, filtros como
+  bosque y layout keys que incluyen la jerarquía.
+- `ui/widget/todos_card.lua`: indentación con `Theme.space.gutter`, More de
+  48dp y separación `Theme.space.sm`.
+- `ui/todos.lua`: More, Add subtask, Move up/down, Make subtask, Change parent,
+  Make top-level, borrado bloqueado y vista de lectura con subtareas.
+- `ui/messages.lua`: mensajes de `has_children`, padre/posición, límite y
+  contrato no soportado.
+- `ui/todos.lua`: al crear una subtarea, el editor precarga las tags del
+  padre primero y después el filtro activo si cabe (máx. 10). Es una copia
+  editable, no herencia persistente; el backend sigue guardando solo los tags
+  explícitos.
+
+### Verificación (2026-11-30, Linux dev)
+
+| Gate | Resultado | Evidencia |
+| --- | --- | --- |
+| `./scripts/check_lua51.sh` | PASS | Todos los módulos parsean con `luac5.1` |
+| `./scripts/check_invariants.sh` | PASS | Invariantes del plugin intactos |
+| `./scripts/smoke_ui.sh` | PASS | 30 smokes, incluidos árbol, More, move, progreso y caché schema 1 |
+
+Pendiente en PW5: instalar 3.0.0 sobre 2.26.0, crear raíz/subtareas, comprobar
+indentación/progreso, More, move/reparent, borrado bloqueado y que una caché
+1.x se descarta sin pintar la lista plana.

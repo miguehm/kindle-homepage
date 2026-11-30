@@ -23,6 +23,9 @@ Articles are saved as Markdown and read offline in KOReader's native reader.
 - **TODO'S** (tasks) and **SHOPPING** (shopping list) tabs with native
   checkboxes, aisle grouping, due dates, prices and totals in the server
   currency (fixed `MXN` since hnmd 1.9.0), filter chips and full CRUD.
+  TODO'S supports one level of subtasks, child progress, manual ordering and a
+  per-row More menu for adding subtasks and moving/reparenting them (requires
+  hnmd 2.0.0).
 - Dashboard built from native widgets that fit one screen, with a native
   scroll container only as a measured last resort.
 
@@ -105,7 +108,9 @@ without editing `settings/kindlehome.lua`.
   `<DataDir>/cache/kindlehome/articles/` and deleted when the reader closes.
 - Cache: `<DataDir>/cache/kindlehome/*.json`, with a versioned envelope.
   Corrupt or incompatible cache is quarantined and regenerated. The current
-  Top Stories page lives in `ui_state.json` in the same folder.
+  Top Stories page lives in `ui_state.json` in the same folder. TODO'S cache
+  payloads must be `schema_version: 2`; a 1.x payload is removed and refetched
+  instead of being shown as a flat tree.
 - The shopping list is **JSON-only**: since hnmd 1.9.0 there is no shopping
   Markdown document, so nothing is written to the content folder. The list
   lives in `cache/kindlehome/shopping.json` and the card groups it by aisle.
@@ -129,7 +134,7 @@ without editing `settings/kindlehome.lua`.
 - **Settings → Hacker News → Server status** queries `/v1/status` and shows the
   server version, readiness, auth state, task count and server time (needs a
   valid device token when the server requires one).
-- With hnmd 1.5.0 the index is revalidated with its weak `ETag`: an unchanged
+- With hnmd 2.0.0 the index is revalidated with its weak `ETag`: an unchanged
   snapshot returns `304` and the cached list is kept, with only its age reset.
 - Task writes always send `If-Match` with the stored revision. If another device
   changed the task, the list is refreshed and you are asked to repeat the
@@ -157,6 +162,7 @@ without editing `settings/kindlehome.lua`.
 | "Task changed elsewhere" | Another device edited the task. The list was refreshed; repeat the action. |
 | "Item changed elsewhere" | The same, for a shopping item: the list was refreshed, repeat the action. |
 | Shopping writes return `403` | The server disables them; configure `API_KEYS` or `SHOPPING_ALLOW_INSECURE_WRITES=true` in hnmd. |
+| TODO'S says “TODO contract changed” | The plugin needs hnmd 2.0.0 (`schema_version: 2`). Upgrade the server and refresh; the old flat cache is discarded automatically. |
 | Prices changed after upgrading hnmd to 1.9.0 | The server now treats every `price_minor` as Mexican centavos (no conversion). The plugin drops the old currency cache and shows the values from the next `/shopping` response. |
 | "Showing the first tasks" | More than three pages of tasks exist. The server's counts stay authoritative; refresh after reducing the list. |
 | No article body | hnmd may not have extracted it yet (`no_content`/`warming_up`). A link card is opened; `404` means the server has no body. |
@@ -182,10 +188,21 @@ without editing `settings/kindlehome.lua`.
   clock. The **Due soon** horizon is set in Settings → TODO'S → *Due soon window
   (days)* (default 3, range 1–30). Editing a task or clearing its details never
   erases its tags. The timezone can be set in Settings → TODO'S → *TODO'S
-  timezone*; leave it empty to follow the server (UTC by default). **Task writes
-  require hnmd 1.5.0** (`If-Match`); older servers still serve reads. The TASKS
-  card header has a two-arrow refresh button and the card fills the available
-  height.
+  timezone*; leave it empty to follow the server (UTC by default).
+
+  **TODO'S requires hnmd 2.0.0.** Roots can own one level of subtasks; child
+  rows are indented and a root's row shows its `done/total` progress. The
+  server's manual order is authoritative. The row **More** action offers:
+  *Add subtask* (roots), *Move up/down*, *Make subtask* (roots without
+  children), *Change parent* and *Make top-level* (subtasks). Deleting a root
+  with subtasks is blocked until they are deleted; tagging a subtask does not
+  affect its parent. Creating a subtask prefills the editable Tags field with
+  the parent's tags first and then the active tag filter if it still fits; this
+  is a creation-time copy, not ongoing inheritance, so clearing a tag means it
+  is not sent and later parent tag edits do not propagate. A cached TODO list from the 1.x contract is discarded and
+  refreshed, and an older server shows “TODO contract changed” instead of a
+  flat list. The TASKS card header has a two-arrow refresh button and the card
+  fills the available height.
 - Full internationalization and a screensaver/userpatch integration are not
   implemented.
 - The device token (or legacy API key) is stored as local plaintext by
