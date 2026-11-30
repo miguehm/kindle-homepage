@@ -28,6 +28,8 @@ local DEFAULTS = {
     -- Hacker News / hnmd
     hnmd_enabled = true,
     hnmd_base_url = "https://hnmd.miguehm.com/v1",
+    -- Device JWT (90 days) or legacy API key; the key name is kept for
+    -- compatibility with existing KindleHome settings files.
     hnmd_api_key = "",
     hnmd_max_items = 10,
     hn_items_per_page = 4, -- preferred rows per Top Stories page (degrades to fit)

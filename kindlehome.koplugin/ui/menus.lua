@@ -165,12 +165,12 @@ function Menus:edit_hnmd_base_url(config, on_done)
 end
 
 function Menus:edit_hnmd_api_key(config, on_done)
-    prompt_text(_("HN API key (Bearer)"), config:get("hnmd_api_key") or "", _("Paste API key (stored locally)"), function(val)
+    prompt_text(_("HN device token (Bearer)"), config:get("hnmd_api_key") or "", _("Paste device token (stored locally)"), function(val)
         config:set("hnmd_api_key", val)
         config:flush()
-        Logger.info("menus", "hnmd_api_key_saved")
+        Logger.info("menus", "hnmd_device_token_saved")
         if on_done then on_done() end
-        return true, _("HN API key saved.")
+        return true, _("HN device token saved.")
     end, {
         text_type = "password",
         description = _("Current: ") .. mask_key(config:get("hnmd_api_key")),
@@ -180,8 +180,8 @@ function Menus:edit_hnmd_api_key(config, on_done)
                 config:set("hnmd_api_key", "")
                 config:flush()
                 UIManager:close(dialog)
-                Logger.info("menus", "hnmd_api_key_cleared")
-                show_info(_("HN API key cleared."))
+                Logger.info("menus", "hnmd_device_token_cleared")
+                show_info(_("HN device token cleared."))
                 if on_done then on_done() end
             end,
         },
@@ -459,9 +459,9 @@ function Menus:settings_items(main_instance)
                         callback = function() Menus:edit_hnmd_base_url(config, function() refresh_dashboard(main_instance) end) end,
                     },
                     {
-                        text_func = function() return _("API key: ") .. mask_key(config:get("hnmd_api_key")) end,
+                        text_func = function() return _("Device token: ") .. mask_key(config:get("hnmd_api_key")) end,
                         keep_menu_open = true,
-                        help_text = _("Used for Top Stories and to add or update tasks. The server must allow writes (API_KEYS or TODO_ALLOW_INSECURE_WRITES). Also editable in settings/kindlehome.lua."),
+                        help_text = _("JWT device token generated from hnmd (web/PWA → Devices) or a legacy API key in dual mode. Used for Top Stories, TODO'S and SHOPPING. Also editable in settings/kindlehome.lua."),
                         callback = function() Menus:edit_hnmd_api_key(config, function() refresh_dashboard(main_instance) end) end,
                     },
                     {

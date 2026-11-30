@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: MIT
 -- Smoke test: text-input menus must never build a ButtonTable row with a nil
--- hole, the API-key Clear button must close its own dialog, and the custom
+-- hole, the device-token Clear button must close its own dialog, and the custom
 -- content folder is chosen with KOReader's native PathChooser.
 local PLUGIN = (arg and arg[1] or ".") .. "/"
 
@@ -218,11 +218,11 @@ assert(values.hnmd_base_url == "https://example.com", "base URL not saved")
 values.hnmd_api_key = "secret-1234"
 Menus:edit_hnmd_api_key(cfg, on_done)
 d = last_dialog()
-assert(#d.opts.buttons[1] == 3, "API key dialog must have Cancel, Clear and Save")
+assert(#d.opts.buttons[1] == 3, "device token dialog must have Cancel, Clear and Save")
 assert(button(d, 2).text == "Clear", "Clear button missing")
 local before = #closed
 button(d, 2).callback()
-assert(values.hnmd_api_key == "", "Clear must remove the API key")
+assert(values.hnmd_api_key == "", "Clear must remove the device token")
 assert(#closed == before + 1 and closed[#closed] == d, "Clear must close its own dialog")
 assert(done == 5, "on_done not called after Clear")
 
@@ -405,13 +405,14 @@ end
 assert(account_menu, "Account & server settings missing")
 local key_entry
 for _, item in ipairs(account_menu) do
-    if type(item.text_func) == "function" and item.text_func():match("^API key:") then key_entry = item end
+    if type(item.text_func) == "function" and item.text_func():match("^Device token:") then key_entry = item end
 end
-assert(key_entry and key_entry.help_text, "the API key must live under Account & server with help text")
+assert(key_entry and key_entry.help_text, "the device token must live under Account & server with help text")
 for _, item in ipairs(hn_menu) do
     local label = item.text or (item.text_func and item.text_func()) or ""
-    assert(not label:match("^API key") and label ~= "Manual config note",
-        "the API key and notes must not be scattered under Hacker News")
+    assert(not label:match("^API key") and not label:match("^Device token")
+        and label ~= "Manual config note",
+        "the device token and notes must not be scattered under Hacker News")
 end
 local weather_toggle = weather_menu[1]
 values.weather_enabled, values.show_weather = true, true

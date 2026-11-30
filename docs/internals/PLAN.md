@@ -1223,3 +1223,48 @@ hnmd rellena `done_at` y `purchased_at` con la hora del servidor en todos los ca
 | Simulación de zonas (UTC, America/Mexico_City, Europe/Madrid, Asia/Tokyo, Pacific/Kiritimati) | PASS | `Done 22 Nov, 3:00 PM` (UTC) → `9:00 AM` (México) → `4:00 PM` (Madrid) → `23 Nov, 12:00 AM` (Tokio); una finalización de 2024 conserva el año |
 
 Pendiente en PW5: lista con hechas y compradas a escalas S–XL y apaisado; 12 h y 24 h; tarea antigua sin `done_at`; comprobar que el número de filas por página no cambia (el sello no altera la altura) y `crash.log` sin `Error when loading`.
+
+## 22) Fase 54 — Device token en Kindle (release 2.26.0)
+
+### Motivo
+
+hnmd 1.10.0 introdujo login JWT y device tokens de 90 días. El plugin ya podía
+usar el token como Bearer sin cambios de protocolo, pero la UI seguía hablando
+de «API key» y no explicaba cómo generarlo, cuánto dura ni cómo revocarlo.
+
+### Decisiones
+
+- Mantener la clave de configuración `hnmd_api_key` para no romper
+  `settings/kindlehome.lua`; solo cambia la presentación y la documentación.
+- Renombrar la fila y el diálogo a **Device token**, con ayuda que apunta a
+  **Kh → Settings → Devices** y a `POST /v1/auth/devices`.
+- El mensaje `http_401` pasa a «Invalid or expired token» y los mensajes de
+  escritura deshabilitada dejan de mencionar `API_KEYS`.
+- No añadir login/refresh dentro del plugin: el device token de 90 días se
+  genera desde la web/PWA y se pega una vez. Un 401 obliga a regenerarlo.
+- Documentar la ventana `AUTH_MODE=dual`: la API key antigua sigue funcionando
+  hasta que el backend pase a JWT-only.
+
+### Deuda técnica A6
+
+- Cuando hnmd pase a `AUTH_MODE=jwt` y elimine `API_KEYS`, renombrar
+  `hnmd_api_key` a `hnmd_device_token` con migración de settings y retirar las
+  menciones legacy de README, AGENTS y mensajes.
+- El plugin no refresca tokens: a los 90 días el usuario debe generar otro
+  desde **Kh → Settings → Devices**. Un diálogo de login dentro del plugin
+  sigue fuera de alcance.
+- A6 incluye eliminar el modo dual del backend, actualizar OpenAPI a 2.0.0 y
+  retirar `PROTECT_HEALTH`.
+
+### Verificación (2026-11-30, Linux dev)
+
+| Gate | Resultado | Evidencia |
+| --- | --- | --- |
+| `./scripts/check_lua51.sh` | PASS | Todos los módulos parsean con `luac5.1` |
+| `./scripts/check_invariants.sh` | PASS | Invariantes del plugin intactos |
+| `./scripts/smoke_ui.sh` | PASS | 30 smokes; `menus.lua` exige «Device token» y el Clear sigue cerrando su diálogo |
+
+Pendiente en PW5: abrir **Account & server**, comprobar la etiqueta *Device
+token*, pegar un token generado desde Kh → Devices, verificar Top Stories,
+TODO'S y SHOPPING, y confirmar que el `401` tras revocar muestra el mensaje
+nuevo.

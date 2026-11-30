@@ -28,9 +28,11 @@ Please allow time for a fix before any public disclosure.
 
 ## Notes for users
 
-- `hnmd_api_key` is a local plaintext setting stored by KOReader. It is masked
-  in the UI and never written to logs, but anyone with access to your device's
-  settings files can read it. Protect physical/local access to the device.
+- `hnmd_api_key` stores the device token (JWT, 90 days) or a legacy API key.
+  It is a local plaintext setting stored by KOReader, masked in the UI and
+  never written to logs, but anyone with access to your device's settings
+  files can read it. Protect physical/local access to the device and revoke
+  lost tokens from Kh → Settings → Devices.
 - Article bodies are rendered to an ephemeral HTML file under the KOReader data
   cache and removed when the reader closes. Markdown links from untrusted
   articles are sanitized; unsafe URLs are rendered as plain text and images

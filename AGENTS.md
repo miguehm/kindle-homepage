@@ -7,8 +7,8 @@ Scope: `kindlehome.koplugin/` (KOReader plugin, Kindle e-ink target). Desktop KO
 - Keep plugin autocontained under `kindlehome.koplugin/` (`lib/`, `ui/`, `_meta.lua`, `main.lua`). Follow the archived structure/contracts in `docs/internals/PLAN.md`.
 
 ## Security and privacy
-- **Never log `hnmd_api_key`, auth headers, or sensitive payloads.** `logger.lua` must stay structured and secret-free.
-- Treat API keys as local plaintext config (KOReader limitation); UI must mask by default when surfaced.
+- **Never log `hnmd_api_key` (device token or legacy API key), auth headers, or sensitive payloads.** `logger.lua` must stay structured and secret-free.
+- Treat device tokens and legacy API keys as local plaintext config (KOReader limitation); UI must mask by default when surfaced. The setting key stays `hnmd_api_key` for compatibility.
 
 ## Network and reliability
 - All HTTP must go through `lib/http.lua`: timeouts, byte caps, `User-Agent`, typed results `{ok,status,body,headers?,error_kind}`.
@@ -31,7 +31,7 @@ Scope: `kindlehome.koplugin/` (KOReader plugin, Kindle e-ink target). Desktop KO
 - A `304` from `/v1/top` (or an article) is a successful revalidation: keep the cached payload/local Markdown and only refresh `fetched_at`. Never delete a local `.md` because of `304`, `404` or a network error.
 - Do not negotiate gzip: send `Accept-Encoding: identity`. The Kindle HTTP path has no inflate step and validates `Content-Length` against received bytes.
 - `/v1/todos` pagination: request `limit=500`, follow `next_offset` while `has_more`, cap at three pages, dedupe by `id`, and keep the server's global counters when `partial`. `truncated` means a 128 KiB byte trim, not "more pages".
-- Parse the unified JSON error shape; map `field`/`error` to messages in `ui/messages.lua`. Never log the API key or error payloads that may contain it.
+- Parse the unified JSON error shape; map `field`/`error` to messages in `ui/messages.lua`. Never log the device token/API key or error payloads that may contain it.
 - `todos_timezone` is an IANA pass-through to `tz` (empty = server default). Validate syntactically; the server returns `400 field: tz` for a name it does not know.
 
 ## Shopping (hnmd contract 1.9.0, JSON-only)

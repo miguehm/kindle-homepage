@@ -41,8 +41,10 @@ plugins directory and restart KOReader.
 ## Prerequisites
 
 - A Kindle running KOReader (the target platform; Lua 5.1 / LuaJIT).
-- Optional: an hnmd API key if your hnmd server requires one. The default
-  endpoint is `https://hnmd.miguehm.com/v1`; it can be changed in settings.
+- Optional: an hnmd device token (or a legacy API key while the server runs in
+  dual mode). Generate it from the Kh web app: **Settings → Devices → Create
+  token**, or with `POST /v1/auth/devices`. The default endpoint is
+  `https://hnmd.miguehm.com/v1`; it can be changed in settings.
 - Weather needs either a configured place or latitude/longitude. Open-Meteo
   does not require an API key.
 - Desktop KOReader is useful for iteration but is **not** a supported target.
@@ -58,7 +60,7 @@ and storage. Advanced users can edit the settings file KOReader writes at
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `hnmd_base_url` | `https://hnmd.miguehm.com/v1` | hnmd API base URL (https only) |
-| `hnmd_api_key` | empty | Bearer token; masked in the UI, never logged |
+| `hnmd_api_key` | empty | Device token (JWT, 90 days) or legacy API key; masked in the UI, never logged. The key name is kept for compatibility. |
 | `hnmd_max_items` | `10` | Items requested from `/v1/top` (1–20) |
 | `todos_timezone` | empty | IANA name sent as `tz` for TODO'S; empty uses the server's `TODO_TIMEZONE` (UTC) |
 | `shopping_enabled` | `true` | Enable the SHOPPING tab |
@@ -74,6 +76,24 @@ and storage. Advanced users can edit the settings file KOReader writes at
 | `ui_font_scale`, `ui_clock_24h`, `ui_fullscreen` | `1.0`, `false`, `true` | Interface |
 | `storage_mode`, `documents_subdir` | `documents`, `KindleHome` | Content root |
 | `custom_content_dir` | empty | Optional absolute content folder override |
+
+### Device token
+
+Create a token in the Kh web app under **Settings → Devices**, or directly:
+
+```bash
+curl -X POST https://hnmd.miguehm.com/v1/auth/devices \
+  -H "Authorization: Bearer <access-token>" \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"kindle-casa","client":"kindle"}'
+```
+
+The token is shown **once**, lasts 90 days and can be revoked from the same
+Devices screen. Paste it in **Settings → Hacker News → Account & server →
+Device token**. While hnmd runs in `AUTH_MODE=dual`, the old API key keeps
+working; when hnmd moves to JWT-only, the device token is the supported path.
+The setting key remains `hnmd_api_key` so existing installations migrate
+without editing `settings/kindlehome.lua`.
 
 ### Storage
 
@@ -107,8 +127,8 @@ and storage. Advanced users can edit the settings file KOReader writes at
 - The **Kindle Home** Dispatcher action (`kindlehome_show_dashboard`) can be
   assigned to a gesture or Profile.
 - **Settings → Hacker News → Server status** queries `/v1/status` and shows the
-  server version, readiness, auth state, task count and server time (needs the
-  API key when the server requires one).
+  server version, readiness, auth state, task count and server time (needs a
+  valid device token when the server requires one).
 - With hnmd 1.5.0 the index is revalidated with its weak `ETag`: an unchanged
   snapshot returns `304` and the cached list is kept, with only its age reset.
 - Task writes always send `If-Match` with the stored revision. If another device
@@ -132,7 +152,7 @@ and storage. Advanced users can edit the settings file KOReader writes at
 | Symptom | What to do |
 | --- | --- |
 | No menu entry | Folder must be `kindlehome.koplugin` directly under `plugins/`; restart KOReader. Check `crash.log` for a load error. |
-| `401` from hnmd | Check the API key in settings; there is no automatic retry on `401`. |
+| `401` from hnmd | The device token is invalid or expired. Generate a new one from Kh → Settings → Devices and paste it in HN settings. There is no automatic retry on `401`. |
 | `503`, offline, timeout, `too_large` | Cached content is used when available; retry later. |
 | "Task changed elsewhere" | Another device edited the task. The list was refreshed; repeat the action. |
 | "Item changed elsewhere" | The same, for a shopping item: the list was refreshed, repeat the action. |
@@ -152,7 +172,7 @@ and storage. Advanced users can edit the settings file KOReader writes at
   has five status chips (**Open / Done / All / Due soon / Overdue**, active by
   default **Open**) combined with tag chips (**No filter / #tag / Untagged**);
   each chip shows its count after a colon (e.g. `Open: 5`). A long press on a
-  tag chip opens its Markdown in the native reader. Writes need a valid API key
+  tag chip opens its Markdown in the native reader. Writes need a valid device token
   and server-side write permissions. The modal has four fields (Task, Tags,
   Details, Due date); tags and the due date are optional. The due date accepts
   an exact `YYYY-MM-DD` or can be filled with the **Today / Tomorrow / +1 week**
@@ -168,8 +188,8 @@ and storage. Advanced users can edit the settings file KOReader writes at
   height.
 - Full internationalization and a screensaver/userpatch integration are not
   implemented.
-- The API key is stored as local plaintext by KOReader's settings system; it
-  is masked in the UI and never logged.
+- The device token (or legacy API key) is stored as local plaintext by
+  KOReader's settings system; it is masked in the UI and never logged.
 
 ## Project layout
 

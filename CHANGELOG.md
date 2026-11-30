@@ -1,5 +1,26 @@
 # Changelog
 
+## [2.26.0] - 2026-11-30
+
+### Changed
+- **The hnmd credential is now presented as a device token, not an API key.**
+  Settings → Hacker News → Account & server reads *Device token*, explains the
+  90-day JWT flow and points to Kh → Settings → Devices or
+  `POST /v1/auth/devices`. The stored setting key remains `hnmd_api_key`, so
+  existing installations keep working without editing
+  `settings/kindlehome.lua`.
+- The `401` message now says the token is invalid or expired instead of blaming
+  an API key. Write-disabled messages no longer mention `API_KEYS`.
+- Documentation, `AGENTS.md` and `SECURITY.md` describe the dual-mode
+  compatibility window and the new device-token workflow.
+
+### Technical debt
+- **A6 (deferred):** when hnmd moves to `AUTH_MODE=jwt` and removes `API_KEYS`,
+  rename the config key to `hnmd_device_token` with a one-time migration and
+  remove the remaining legacy API-key wording from the plugin, README and
+  troubleshooting. A token-expiry/refresh UI remains out of scope; the device
+  token is regenerated from Kh → Settings → Devices.
+
 ## [2.25.0] - 2026-11-29
 
 ### Added
