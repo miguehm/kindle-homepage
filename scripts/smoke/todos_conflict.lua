@@ -2,6 +2,10 @@
 -- Smoke test: hnmd 1.5.0 If-Match writes and conflict classification (Lua 5.1).
 local PLUGIN = (arg and arg[1] or ".") .. "/"
 
+package.preload["rapidjson"] = function()
+    return { null = {} }
+end
+
 package.preload["lib/logger"] = function()
     return { info = function() end, warn = function() end, err = function() end }
 end
@@ -82,6 +86,22 @@ next_failure = failure(403, { error_kind = "forbidden", error_code = "forbidden"
 local forbidden = Todos.update(config, "abc", { done = true }, { revision = 1 })
 assert(forbidden.error_kind == "forbidden" and Messages.todos_write(forbidden) ~= nil,
     "403 must map to the write-permission message")
+
+reset()
+next_failure = failure(409, { error_code = "has_children" })
+local parent_delete = Todos.delete_task(config, "abc", { revision = 1 })
+assert(parent_delete.error_kind == "has_children", "409 has_children classification failed")
+assert(Messages.todos_write(parent_delete):find("subtasks", 1, true) ~= nil,
+    "409 has_children needs an actionable message")
+
+reset()
+next_json = { id = "abc", title = "Task", parent_id = nil, position = 0,
+              children_total = 0, children_open = 0, children_done = 0,
+              done = false, revision = 2 }
+local moved = Todos.move(config, "abc", nil, 0, { revision = 1 })
+assert(moved.ok and moved.task.parent_id == nil, "move success failed")
+assert(calls[1].url == "https://hnmd.example.com/v1/todos/tasks/abc/move"
+    and calls[1].opts.if_match == '"1"', "move request wrong")
 
 -- Unified error shapes: field names drive validation messages.
 local cases = {

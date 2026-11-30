@@ -64,6 +64,17 @@ function TodosState.load(config, paths, opts)
         return { status = "disabled", line = "TODO'S: disabled", payload = nil }
     end
     local cache = Cache:new(paths)
+    -- TODO contract 2.0.0 changes the payload shape (hierarchy/position).
+    -- Never paint a cached v1 list as a flat fallback: drop it and fetch once.
+    local cached = cache:read("todos.json")
+    if cached and not (type(cached.payload) == "table"
+            and tonumber(cached.payload.schema_version) == Todos.API_VERSION) then
+        Logger.warn("todos_state", "cache_schema_mismatch", {
+            cached = type(cached.payload) == "table" and cached.payload.schema_version or nil,
+            expected = Todos.API_VERSION,
+        })
+        if type(cache.remove) == "function" then cache:remove("todos.json") end
+    end
     local res = Refresh.load_source(cache, {
         name = "todos.json",
         ttl_seconds = ttl_seconds(config),

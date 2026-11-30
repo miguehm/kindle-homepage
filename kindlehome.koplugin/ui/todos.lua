@@ -1,10 +1,14 @@
 -- SPDX-License-Identifier: MIT
+local Device = require("device")
 local NetworkMgr = require("ui/network/manager")
 local UIManager = require("ui/uimanager")
+local ButtonDialog = require("ui/widget/buttondialog")
+local CenterContainer = require("ui/widget/container/centercontainer")
 local ConfirmBox = require("ui/widget/confirmbox")
 local InfoMessage = require("ui/widget/infomessage")
 local MultiInputDialog = require("ui/widget/multiinputdialog")
 local TextViewer = require("ui/widget/textviewer")
+local TouchMenu = require("ui/widget/touchmenu")
 local _ = require("gettext")
 
 local ArticleStore = require("lib/article_store")
@@ -108,6 +112,52 @@ function TodosView:_index_payload(payload)
     for _, entry in ipairs(payload.tags or {}) do
         if entry.tag then self.tag_index[tostring(entry.tag)] = entry end
     end
+end
+
+function TodosView:_payload_items()
+    local state = self.last_state
+    local payload = state and state.todos and state.todos.payload
+    return payload and payload.items or {}
+end
+
+function TodosView:_children_of(id)
+    id = tostring(id or "")
+    local out = {}
+    for _, task in ipairs(self:_payload_items()) do
+        if task.parent_id ~= nil and tostring(task.parent_id) == id then out[#out + 1] = task end
+    end
+    table.sort(out, function(a, b)
+        local pa, pb = tonumber(a.position) or 0, tonumber(b.position) or 0
+        if pa ~= pb then return pa < pb end
+        return tostring(a.id) < tostring(b.id)
+    end)
+    return out
+end
+
+function TodosView:_child_count(id)
+    return #self:_children_of(id)
+end
+
+function TodosView:_siblings(task)
+    local parent_id = task.parent_id
+    local out = {}
+    for _, candidate in ipairs(self:_payload_items()) do
+        if (candidate.parent_id or nil) == (parent_id or nil) then out[#out + 1] = candidate end
+    end
+    table.sort(out, function(a, b)
+        local pa, pb = tonumber(a.position) or 0, tonumber(b.position) or 0
+        if pa ~= pb then return pa < pb end
+        return tostring(a.id) < tostring(b.id)
+    end)
+    return out
+end
+
+function TodosView:_root_count()
+    local count = 0
+    for _, task in ipairs(self:_payload_items()) do
+        if task.parent_id == nil then count = count + 1 end
+    end
+    return count
 end
 
 function TodosView:show_notice(text)
@@ -376,6 +426,42 @@ function TodosView:add_task()
     end)
 end
 
+-- Subtask tags are a creation-time copy, not inheritance: start with the
+-- parent's tags (primary context first), then append the active tag filter if
+-- it still fits. The editor remains editable and clearing a tag prevents it
+-- from being sent. The backend never infers tags from the parent.
+function TodosView:_subtask_tags(parent)
+    local out, seen = {}, {}
+    local function add(tag)
+        tag = tostring(tag or "")
+        if tag == "" or seen[tag] or #out >= 10 then return end
+        seen[tag] = true
+        out[#out + 1] = tag
+    end
+    for _, tag in ipairs(parent and parent.tags or {}) do add(tag) end
+    add(self:_new_task_tags())
+    return out
+end
+
+function TodosView:add_subtask(parent_id)
+    local parent = self:get_task(parent_id)
+    if not parent then
+        self:show_notice(Messages.for_kind("not_found"))
+        return
+    end
+    local initial_tags = tags_to_input(self:_subtask_tags(parent))
+    self:prompt_task(_("New subtask"), "", initial_tags, "", "", function(text, tags, details, due)
+        if text == "" then return false, Messages.for_kind("todos_invalid_text") end
+        local err = details_error(details)
+        if err then return false, err end
+        local due_err = due_error(due)
+        if due_err then return false, due_err end
+        return self:apply_write(function()
+            return Todos.create(self.config, text, tags, details, due, { parent_id = parent_id })
+        end, "todos_created", { kind = "create" }), nil
+    end)
+end
+
 function TodosView:get_task(id)
     return self.task_index and self.task_index[tostring(id)] or nil
 end
@@ -443,6 +529,10 @@ function TodosView:delete_task(id)
         self:show_notice(Messages.for_kind("not_found"))
         return
     end
+    if math.max(tonumber(task.children_total) or 0, self:_child_count(id)) > 0 then
+        self:show_notice(Messages.for_kind("todos_has_children"))
+        return
+    end
     local confirm
     confirm = ConfirmBox:new{
         text = _("Delete this task?"),
@@ -456,6 +546,135 @@ function TodosView:delete_task(id)
         end,
     }
     UIManager:show(confirm)
+end
+
+function TodosView:move_task(id, parent_id, position)
+    local task = self:get_task(id)
+    if not task then
+        self:show_notice(Messages.for_kind("not_found"))
+        return
+    end
+    self:apply_write(function()
+        return Todos.move(self.config, id, parent_id, position, { revision = task.revision })
+    end, "todos_moved", { kind = "move", id = id })
+end
+
+function TodosView:move_task_by(id, delta)
+    local task = self:get_task(id)
+    if not task then
+        self:show_notice(Messages.for_kind("not_found"))
+        return
+    end
+    local siblings = self:_siblings(task)
+    local index
+    for i, candidate in ipairs(siblings) do
+        if candidate.id == task.id then index = i; break end
+    end
+    if not index then return end
+    local target = index + delta
+    if target < 1 or target > #siblings then
+        self:show_notice(Messages.for_kind("todos_no_changes"))
+        return
+    end
+    self:move_task(id, task.parent_id, target - 1)
+end
+
+function TodosView:choose_parent(id)
+    local task = self:get_task(id)
+    if not task then
+        self:show_notice(Messages.for_kind("not_found"))
+        return
+    end
+    if task.parent_id == nil and math.max(tonumber(task.children_total) or 0, self:_child_count(id)) > 0 then
+        self:show_notice(Messages.for_kind("todos_has_children"))
+        return
+    end
+
+    local items = {}
+    for _, root in ipairs(self:_payload_items()) do
+        if root.parent_id == nil and root.id ~= task.id and root.id ~= task.parent_id then
+            items[#items + 1] = {
+                text = root.title or root.id,
+                callback = function()
+                    UIManager:close(items.container)
+                    self:move_task(id, root.id, self:_child_count(root.id))
+                end,
+            }
+        end
+    end
+    if #items == 0 then
+        self:show_notice(Messages.for_kind("todos_no_parent"))
+        return
+    end
+    items.text = _("Move under…")
+    items.icon = "appbar.menu"
+    items[#items + 1] = {
+        text = _("Cancel"),
+        callback = function() UIManager:close(items.container) end,
+    }
+
+    local container = CenterContainer:new{
+        covers_header = true,
+        ignore = "height",
+        dimen = Device.screen:getSize(),
+    }
+    local menu = TouchMenu:new{
+        width = Device.screen:getWidth(),
+        tab_item_table = { items },
+        show_parent = container,
+    }
+    items.container = container
+    menu.close_callback = function() UIManager:close(container) end
+    container[1] = menu
+    UIManager:show(container)
+end
+
+function TodosView:show_task_actions(id)
+    local task = self:get_task(id)
+    if not task then
+        self:show_notice(Messages.for_kind("not_found"))
+        return
+    end
+    local siblings = self:_siblings(task)
+    local index
+    for i, candidate in ipairs(siblings) do
+        if candidate.id == task.id then index = i; break end
+    end
+
+    local dialog
+    local buttons = {}
+    local function add(label, callback)
+        buttons[#buttons + 1] = { { text = label, callback = function()
+            UIManager:close(dialog)
+            callback()
+        end } }
+    end
+
+    if task.parent_id == nil then
+        add(_("Add subtask…"), function() self:add_subtask(id) end)
+    end
+    if index and index > 1 then
+        add(_("Move up"), function() self:move_task_by(id, -1) end)
+    end
+    if index and index < #siblings then
+        add(_("Move down"), function() self:move_task_by(id, 1) end)
+    end
+    if task.parent_id == nil then
+        if math.max(tonumber(task.children_total) or 0, self:_child_count(id)) == 0 then
+            add(_("Make subtask…"), function() self:choose_parent(id) end)
+        end
+    else
+        add(_("Change parent…"), function() self:choose_parent(id) end)
+        add(_("Make top-level"), function() self:move_task(id, nil, self:_root_count()) end)
+    end
+    add(_("Cancel"), function() end)
+
+    dialog = ButtonDialog:new{
+        title = _("Task actions"),
+        buttons = buttons,
+    }
+    UIManager:show(dialog)
+    return dialog
 end
 
 function TodosView:_article_meta(item)
@@ -607,11 +826,29 @@ function TodosView:view_task(row)
     if title == "" then title = _("Task") end
     local lines = { title, "" }
     table.insert(lines, row.done and _("Status: Done") or _("Status: Open"))
+    local children = self:_children_of(row.id)
+    local total = math.max(tonumber(row.children_total) or 0, #children)
+    if total > 0 then
+        local done = math.max(tonumber(row.children_done) or 0,
+            (function()
+                local n = 0
+                for _, child in ipairs(children) do if child.done then n = n + 1 end end
+                return n
+            end)())
+        table.insert(lines, string.format(_("Subtasks: %d/%d done"), done, total))
+    end
     local meta = tostring(row.meta or "")
     if meta ~= "" and meta ~= "—" then table.insert(lines, meta) end
     table.insert(lines, "")
     local details = tostring(row.details or "")
     table.insert(lines, details ~= "" and details or _("No notes."))
+    if #children > 0 then
+        table.insert(lines, "")
+        table.insert(lines, _("Subtasks"))
+        for _, child in ipairs(children) do
+            table.insert(lines, (child.done and "[x] " or "[ ] ") .. tostring(child.title or ""))
+        end
+    end
     UIManager:show(TextViewer:new{
         title = title,
         text = table.concat(lines, "\n"),
@@ -656,6 +893,7 @@ function TodosView:handle_link(uri)
     if cmd == "add" then self:add_task(); return true end
     if cmd == "toggle" and arg ~= "" then self:toggle_task(arg); return true end
     if cmd == "rename" and arg ~= "" then self:rename_task(arg); return true end
+    if cmd == "more" and arg ~= "" then self:show_task_actions(arg); return true end
     if cmd == "delete" and arg ~= "" then self:delete_task(arg); return true end
     if cmd == "tag" and arg ~= "" then self:set_tag_filter(arg); return true end
     if cmd == "status" and arg ~= "" then self:set_status_filter(arg); return true end
@@ -805,6 +1043,7 @@ function TodosView:_body_callbacks(parent)
         on_delete = function(id) self:handle_link("kh:todos:delete:" .. id) end,
         on_view = function(row) self:view_task(row) end,
         on_edit = function(id) self:handle_link("kh:todos:rename:" .. id) end,
+        on_more = function(id) self:show_task_actions(id) end,
         on_tag = function(tag) self:handle_link("kh:todos:tag:" .. tag) end,
         on_status = function(status) self:handle_link("kh:todos:status:" .. status) end,
         on_tag_doc = function(tag) self:handle_link("kh:todos:tagdoc:" .. tag) end,

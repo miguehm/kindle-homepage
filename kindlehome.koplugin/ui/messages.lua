@@ -29,7 +29,15 @@ local MAP = {
     todos_empty = "No tasks yet. Add one with +.",
     todos_created = "Task added.",
     todos_updated = "Task updated.",
+    todos_moved = "Task moved.",
     todos_deleted = "Task deleted.",
+    todos_has_children = "Task has subtasks; delete them first.",
+    todos_invalid_parent = "Choose a valid top-level parent.",
+    todos_no_parent = "No other top-level tasks.",
+    todos_invalid_position = "Invalid order position.",
+    todos_child_limit = "A task can have at most 100 subtasks.",
+    todos_unsupported_schema = "TODO contract changed. Update the plugin or server.",
+    todos_move_failed = "Could not move the task. Try again.",
     todos_write_forbidden = "Writes are disabled on the server.",
     todos_invalid_text = "Enter a task description.",
     todos_invalid_tags = "Invalid tag. Use letters, numbers, '-' or '_' (max 10).",
@@ -108,6 +116,7 @@ end
 function M.todos(kind, status, has_cache)
     if kind == "http_401" then return MAP.http_401 end
     if kind == "http_503" then return MAP.http_503 end
+    if kind == "unsupported_schema" then return MAP.todos_unsupported_schema end
     if kind == "offline" or kind == "timeout" or kind == "network" then
         return has_cache and "Offline or network error. Showing cached TODO'S."
             or "Offline or network error. Turn on WiFi and refresh."
@@ -166,6 +175,13 @@ function M.todos_write(res)
         return MAP.todos_precondition_required
     end
     if res.error_kind == "forbidden" or res.status == 403 then return MAP.todos_write_forbidden end
+    if res.error_kind == "has_children" or res.status == 409 then return MAP.todos_has_children end
+    if type(res.message) == "string" and res.message:find("subtask limit", 1, true) then
+        return MAP.todos_child_limit
+    end
+    if res.error_kind == "invalid_parent" then return MAP.todos_invalid_parent end
+    if res.error_kind == "invalid_position" then return MAP.todos_invalid_position end
+    if res.error_kind == "invalid_sort" then return MAP.todos_invalid_position end
     if res.error_kind == "invalid_tags" then return MAP.todos_invalid_tags end
     if res.error_kind == "invalid_due_date" then return MAP.todos_invalid_due_date end
     if res.error_kind == "invalid_timezone" then return MAP.todos_invalid_timezone end

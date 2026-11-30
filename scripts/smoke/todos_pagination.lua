@@ -2,6 +2,10 @@
 -- Smoke test: hnmd 1.5.0 offset pagination for /todos (Lua 5.1).
 local PLUGIN = (arg and arg[1] or ".") .. "/"
 
+package.preload["rapidjson"] = function()
+    return { null = {} }
+end
+
 package.preload["lib/logger"] = function()
     return { info = function() end, warn = function() end, err = function() end }
 end
@@ -32,7 +36,7 @@ local function page(offset, ids, has_more, next_offset, truncated)
     return {
         ok = true, status = 200,
         json = {
-            schema_version = 1, counts = { open = 4, done = 0, total = 4 }, tags = {},
+            schema_version = 2, counts = { open = 4, done = 0, total = 4 }, tags = {},
             offset = offset, limit = 2, returned_count = #ids,
             truncated = truncated and true or false,
             has_more = has_more and true or false, next_offset = next_offset,
@@ -112,4 +116,38 @@ assert(merged.tags[1].due_soon == 2 and merged.tags[1].overdue == 1,
     "partial payload must not recompute per-tag due counters")
 assert(merged.partial == true and #merged.items == 2, "partial flag must survive the merge")
 
-print("OK todos pagination smoke: next_offset, dedupe, byte trim, caps, partial merges")
+-- A parent on page 1 and its child on page 2 must be rebuilt as a tree after
+-- the pages are collected; the child must not become a root.
+reset()
+plans = {
+    {
+        ok = true, status = 200,
+        json = {
+            schema_version = 2, filter = { status = "all", sort = "position" },
+            counts = { open = 2, done = 0, total = 2 }, tags = {},
+            offset = 0, limit = 1, returned_count = 1,
+            has_more = true, next_offset = 1,
+            items = { { id = "p", title = "Parent", parent_id = nil, position = 0,
+                        children_total = 1, children_open = 1, children_done = 0,
+                        done = false, revision = 1 } },
+        },
+    },
+    {
+        ok = true, status = 200,
+        json = {
+            schema_version = 2, filter = { status = "all", sort = "position" },
+            counts = { open = 2, done = 0, total = 2 }, tags = {},
+            offset = 1, limit = 1, returned_count = 1,
+            has_more = false, next_offset = nil,
+            items = { { id = "c", title = "Child", parent_id = "p", position = 0,
+                        done = false, revision = 1 } },
+        },
+    },
+}
+local split = Todos.fetch_index(config, { status = "all" })
+assert(split.ok and #split.payload.items == 2
+    and split.payload.items[1].id == "p" and split.payload.items[2].id == "c"
+    and split.payload.items[2].parent_id == "p",
+    "a child on a later page must stay under its parent")
+
+print("OK todos pagination smoke: next_offset, dedupe, byte trim, caps, partial merges, split hierarchy")

@@ -101,11 +101,18 @@ local function build_task_row(task, config, content_w, callbacks)
     }
     local edit = icon(config, plugin_dir and Theme.icon_file(plugin_dir, "action", "edit") or nil,
         "edit", glyph, function() callbacks.on_edit(task.id) end, show_parent)
+    local more = icon(config, plugin_dir and Theme.icon_file(plugin_dir, "action", "more") or nil,
+        "appbar.menu", glyph, function()
+            if type(callbacks.on_more) == "function" then callbacks.on_more(task.id) end
+        end, show_parent)
     local delete = icon(config, plugin_dir and Theme.icon_file(plugin_dir, "action", "delete") or nil,
         "close", glyph, function() callbacks.on_delete(task.id) end, show_parent)
 
-    local text_w = math.max(1, content_w - check:getSize().w
-        - edit:getSize().w - delete:getSize().w)
+    local gap = Theme.native_size(config, Theme.space.sm)
+    local indent = Theme.native_size(config, Theme.space.gutter) * (tonumber(task.depth) or 0)
+    local controls_w = check:getSize().w + edit:getSize().w + more:getSize().w
+        + delete:getSize().w + 4 * gap
+    local text_w = math.max(1, content_w - indent - controls_w)
     local body = VerticalGroup:new{ align = "left" }
     table.insert(body, DesignText.box_lines(task.title, text_w, config, "headline_sm", true,
         task.done and Theme.color.muted or nil, TITLE_LINES))
@@ -121,13 +128,19 @@ local function build_task_row(task, config, content_w, callbacks)
         body,
     }
     local row = HorizontalGroup:new{ align = "top" }
+    if indent > 0 then table.insert(row, HorizontalSpan:new{ width = indent }) end
     table.insert(row, check)
+    table.insert(row, HorizontalSpan:new{ width = gap })
     table.insert(row, TapRow:new{
         content_group = content,
         show_parent = show_parent,
         on_tap = task.id and function() callbacks.on_view(task) end or nil,
     })
+    table.insert(row, HorizontalSpan:new{ width = gap })
     table.insert(row, edit)
+    table.insert(row, HorizontalSpan:new{ width = gap })
+    table.insert(row, more)
+    table.insert(row, HorizontalSpan:new{ width = gap })
     table.insert(row, delete)
     return row
 end

@@ -371,7 +371,11 @@ local function rows_digest(rows)
     local hash = 5381
     for _, row in ipairs(rows or {}) do
         local values = { #tostring(row.title or ""), #(row.detail_preview or ""),
-                         row.has_details and 1 or 0 }
+                         row.has_details and 1 or 0, tonumber(row.depth) or 0,
+                         tonumber(row.children_total) or 0,
+                         tonumber(row.children_open) or 0,
+                         tonumber(row.children_done) or 0,
+                         row.collapsed and 1 or 0 }
         for _, value in ipairs(values) do
             hash = (hash * 33 + value) % 2147483647
         end
@@ -438,6 +442,11 @@ local function todo_row(task, today, limit, opts, now)
         completed = DashboardModel.format_completed_at(task.done_at, opts, now)
         if completed then table.insert(parts, "Done " .. completed) end
     end
+    local children_total = math.max(0, tonumber(task.children_total) or 0)
+    local children_done = math.max(0, tonumber(task.children_done) or 0)
+    if children_total > 0 then
+        table.insert(parts, string.format("%d/%d subtasks", children_done, children_total))
+    end
     local tag_parts = {}
     for _, tag in ipairs(task.tags or {}) do
         table.insert(tag_parts, "#" .. tostring(tag))
@@ -455,6 +464,12 @@ local function todo_row(task, today, limit, opts, now)
         done = task.done == true,
         due_date = task.due_date,
         done_at = task.done_at,
+        created_at = task.created_at,
+        parent_id = task.parent_id,
+        position = tonumber(task.position) or 0,
+        children_total = children_total,
+        children_open = math.max(0, tonumber(task.children_open) or 0),
+        children_done = children_done,
         completed = completed,
         tags = task.tags or {},
         meta = #parts > 0 and table.concat(parts, " · ") or "—",
@@ -481,6 +496,89 @@ local function cached_todo_rows(state, payload, today, limit, opts, now)
         rows = rows, total = total,
     }
     return rows, total
+end
+
+local function row_due_less(a, b)
+    if (a.done and true or false) ~= (b.done and true or false) then
+        return not (a.done and true or false)
+    end
+    if not a.done then
+        local da, db = a.due_date, b.due_date
+        if (da ~= nil) ~= (db ~= nil) then return da ~= nil end
+        if da and db and da ~= db then return da < db end
+        local ta = (a.tags and a.tags[1]) or ""
+        local tb = (b.tags and b.tags[1]) or ""
+        if ta == "" and tb ~= "" then return false end
+        if ta ~= "" and tb == "" then return true end
+        if ta ~= tb then return ta < tb end
+        local ca, cb = tostring(a.created_at or ""), tostring(b.created_at or "")
+        if ca ~= cb then return ca < cb end
+        return tostring(a.id or "") < tostring(b.id or "")
+    end
+    local da, db = a.done_at, b.done_at
+    if (da == nil) ~= (db == nil) then return da ~= nil end
+    if da and db and da ~= db then return da > db end
+    return tostring(a.id or "") < tostring(b.id or "")
+end
+
+local function row_position_less(a, b)
+    local pa, pb = tonumber(a.position) or 0, tonumber(b.position) or 0
+    if pa ~= pb then return pa < pb end
+    local ca, cb = tostring(a.created_at or ""), tostring(b.created_at or "")
+    if ca ~= cb then return ca < cb end
+    return tostring(a.id or "") < tostring(b.id or "")
+end
+
+local function row_root_position_less(a, b)
+    if (a.done and true or false) ~= (b.done and true or false) then
+        return not (a.done and true or false)
+    end
+    return row_position_less(a, b)
+end
+
+-- Build the local forest after tag/status filters. A row whose parent is not
+-- in the filtered set becomes a root, matching the server's filtered views.
+local function order_todo_rows(rows, mode, collapsed)
+    collapsed = type(collapsed) == "table" and collapsed or {}
+    local by_id, roots, children = {}, {}, {}
+    for _, row in ipairs(rows or {}) do by_id[row.id] = row end
+    for _, row in ipairs(rows or {}) do
+        local parent_id = row.parent_id
+        if not parent_id or parent_id == row.id or not by_id[parent_id] then
+            roots[#roots + 1] = row
+        else
+            local list = children[parent_id]
+            if not list then list = {}; children[parent_id] = list end
+            list[#list + 1] = row
+        end
+    end
+
+    if mode == "due" then
+        table.sort(roots, row_due_less)
+        for _, list in pairs(children) do table.sort(list, row_due_less) end
+    else
+        table.sort(roots, row_root_position_less)
+        for _, list in pairs(children) do table.sort(list, row_position_less) end
+    end
+
+    local out, seen = {}, {}
+    local function walk(row, depth)
+        if seen[row.id] then return end
+        seen[row.id] = true
+        local view = {}
+        for key, value in pairs(row) do view[key] = value end
+        view.depth = depth
+        view.has_children = #(children[row.id] or {}) > 0
+        view.collapsed = collapsed[row.id] == true
+        out[#out + 1] = view
+        if view.collapsed then return end
+        for _, child in ipairs(children[row.id] or {}) do walk(child, depth + 1) end
+    end
+    for _, root in ipairs(roots) do walk(root, 0) end
+    for _, row in ipairs(rows or {}) do
+        if not seen[row.id] then walk(row, 0) end
+    end
+    return out
 end
 
 function DashboardModel.build_todos(state, opts)
@@ -516,14 +614,18 @@ function DashboardModel.build_todos(state, opts)
     -- probe. `tasks` keeps the filtered order and `longest` drives the layout
     -- key/signature.
     local all_rows, total_rows = cached_todo_rows(state, payload, today, limit, opts, now)
-    local tasks = {}
-    local longest = 0
+    local filtered = {}
     for _, row in ipairs(all_rows) do
-        local weight = #row.title + #(row.detail_preview or "")
-        if weight > longest then longest = weight end
         if matches_tag(row, filter) and matches_status(row, status_filter, today, limit) then
-            table.insert(tasks, row)
+            filtered[#filtered + 1] = row
         end
+    end
+    local sort_mode = payload.filter and payload.filter.sort or "position"
+    local tasks = order_todo_rows(filtered, sort_mode, opts.collapsed)
+    local longest = 0
+    for _, row in ipairs(tasks) do
+        local weight = #row.title + #(row.detail_preview or "") + (tonumber(row.depth) or 0)
+        if weight > longest then longest = weight end
     end
 
     local status_chips = {

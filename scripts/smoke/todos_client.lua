@@ -2,6 +2,10 @@
 -- Smoke test: hnmd /todos/top client and the todos JSON/CRUD client (Lua 5.1).
 local PLUGIN = (arg and arg[1] or ".") .. "/"
 
+package.preload["rapidjson"] = function()
+    return { null = {} }
+end
+
 package.preload["lib/logger"] = function()
     return { info = function() end, warn = function() end, err = function() end }
 end
@@ -54,9 +58,9 @@ assert(Hnmd.resolve_content_url(cfg_values.hnmd_base_url, "/v1/todos/tags/casa.m
 
 reset()
 next_json = {
-    schema_version = 1,
+    schema_version = 2,
     generated_at = "2026-11-22T14:00:00Z",
-    filter = { tag = nil, status = "all" },
+    filter = { tag = nil, status = "all", sort = "position" },
     counts = { open = 2, done = 1, total = 3, due_soon = 1, overdue = 1 },
     tags = { { tag = "casa", open = 1, done = 0, total = 1, due_soon = 1, overdue = 0 } },
     returned_count = 2,
@@ -70,7 +74,7 @@ next_json = {
 }
 local index = Todos.fetch_index(config, { status = "all" })
 assert(index.ok, "todos index failed")
-assert(last_call().url == "https://hnmd.miguehm.com/v1/todos?status=all&limit=500&offset=0",
+assert(last_call().url == "https://hnmd.miguehm.com/v1/todos?status=all&sort=position&limit=500&offset=0",
     "todos index URL wrong")
 assert(index.payload.offset == 0 and index.payload.limit == 500
     and index.payload.has_more == false and index.payload.partial == false,
@@ -88,14 +92,14 @@ assert(index.payload.counts.due_soon == 1 and index.payload.counts.overdue == 1,
 assert(index.payload.tags[1].due_soon == 1, "tag due counts normalization failed")
 
 reset()
-next_json = { schema_version = 1, counts = {}, tags = {}, items = {} }
+next_json = { schema_version = 2, counts = {}, tags = {}, items = {} }
 Todos.fetch_index(config, { status = "due_soon", due_days = 7 })
-assert(last_call().url == "https://hnmd.miguehm.com/v1/todos?status=due_soon&limit=500&offset=0&due_days=7",
+assert(last_call().url == "https://hnmd.miguehm.com/v1/todos?status=due_soon&sort=position&limit=500&offset=0&due_days=7",
     "due_days must be sent to the API")
 
 reset()
 cfg_values.todos_timezone = "Europe/Madrid"
-next_json = { schema_version = 1, counts = {}, tags = {}, items = {} }
+next_json = { schema_version = 2, counts = {}, tags = {}, items = {} }
 Todos.fetch_index(config, { status = "all" })
 assert(last_call().url:sub(-#("&tz=Europe%2FMadrid")) == "&tz=Europe%2FMadrid",
     "configured IANA timezone must be URL-encoded into the request")
@@ -106,7 +110,7 @@ assert(last_call().url:find("&tz=", 1, true) == nil, "invalid timezone must not 
 reset()
 next_json = { schema_version = 99, items = {} }
 local bad_schema = Todos.fetch_index(config)
-assert(not bad_schema.ok and bad_schema.error_kind == "parse", "schema rejection failed")
+assert(not bad_schema.ok and bad_schema.error_kind == "unsupported_schema", "schema rejection failed")
 
 reset()
 next_failure = { ok = false, status = 401, error_kind = "http_401", body = '{"error":"unauthorized"}' }
@@ -264,4 +268,97 @@ local recreated = Todos.merge_payload(merged_due, "create", {
 assert(#recreated.items == 1 and recreated.counts.open == 1 and recreated.counts.total == 1,
     "idempotent create must replace, not double count")
 
-print("OK todos client smoke: /todos JSON, due dates/filters, per-tag markdown URL, CRUD, details, tags, local merge, bearer, validation")
+-- hnmd 2.0.0: hierarchy/order normalization, create subtask, move and
+-- progress deltas. The server order is pre-order; the client must rebuild it
+-- even if a page arrives out of order.
+reset()
+next_json = {
+    schema_version = 2,
+    filter = { status = "all", sort = "position" },
+    counts = { open = 3, done = 0, total = 3 },
+    tags = {},
+    items = {
+        { id = "p", title = "Parent", parent_id = nil, position = 0,
+          children_total = 2, children_open = 2, children_done = 0, done = false, revision = 1 },
+        { id = "c2", title = "Second", parent_id = "p", position = 1, done = false, revision = 1 },
+        { id = "c1", title = "First", parent_id = "p", position = 0, done = false, revision = 1 },
+    },
+}
+local tree = Todos.fetch_index(config, { status = "all" })
+assert(tree.ok, "hierarchy fetch failed")
+assert(#tree.payload.items == 3 and tree.payload.items[1].id == "p"
+    and tree.payload.items[2].id == "c1" and tree.payload.items[3].id == "c2",
+    "forest order must put roots before ordered children")
+assert(tree.payload.filter.sort == "position", "filter.sort must be preserved")
+
+reset()
+next_json = { id = "child1", title = "Child", parent_id = "p", position = 0,
+              children_total = 0, children_open = 0, children_done = 0, done = false, revision = 1 }
+local child = Todos.create(config, "Child", nil, nil, nil, { parent_id = "p" })
+assert(child.ok and child.task.parent_id == "p", "create subtask failed")
+assert(last_call().opts.json_body.parent_id == "p", "create must send parent_id")
+
+reset()
+next_json = { id = "c1", title = "First", parent_id = nil, position = 0,
+              children_total = 0, children_open = 0, children_done = 0, done = false, revision = 2 }
+local moved = Todos.move(config, "c1", nil, 0, { revision = 1 })
+assert(moved.ok and moved.task.parent_id == nil, "move to root failed")
+assert(last_call().url == "https://hnmd.miguehm.com/v1/todos/tasks/c1/move", "move URL wrong")
+assert(last_call().opts.method == "POST" and last_call().opts.if_match == '"1"', "move must POST/If-Match")
+assert(type(last_call().opts.json_body.parent_id) == "table", "move to root must encode parent_id:null")
+assert(last_call().opts.json_body.position == 0, "move position missing")
+
+reset()
+next_json = { id = "c1", title = "First", parent_id = "p", position = 1,
+              children_total = 0, children_open = 0, children_done = 0, done = false, revision = 3 }
+assert(Todos.move(config, "c1", "p", 1, { revision = 2 }).ok, "move under parent failed")
+assert(last_call().opts.json_body.parent_id == "p", "move parent_id wrong")
+local missing_move = Todos.move(config, "c1", "p", 1)
+assert(not missing_move.ok and missing_move.error_kind == "missing_revision",
+    "move without If-Match failed")
+local bad_parent = Todos.move(config, "c1", "bad id", 0, { revision = 1 })
+assert(not bad_parent.ok and bad_parent.error_kind == "invalid_parent",
+    "move with an invalid parent must fail locally")
+local bad_position = Todos.move(config, "c1", "p", -1, { revision = 1 })
+assert(not bad_position.ok and bad_position.error_kind == "invalid_position",
+    "move with a negative position must fail locally")
+
+local hierarchy = {
+    schema_version = 2,
+    filter = { status = "all", sort = "position" },
+    counts = { open = 3, done = 0, total = 3, due_soon = 0, overdue = 0 },
+    tags = {},
+    items = {
+        { id = "p", title = "Parent", parent_id = nil, position = 0,
+          children_total = 2, children_open = 2, children_done = 0, done = false, revision = 1 },
+        { id = "c1", title = "First", parent_id = "p", position = 0, done = false, revision = 1 },
+        { id = "c2", title = "Second", parent_id = "p", position = 1, done = false, revision = 1 },
+    },
+}
+local with_child = Todos.merge_payload(hierarchy, "create", {
+    id = "c3", title = "Third", parent_id = "p", position = 2, done = false, revision = 1,
+})
+local parent = with_child.items[1]
+assert(parent.children_total == 3 and parent.children_open == 3, "create child progress wrong")
+local child_done = Todos.merge_payload(with_child, "update", {
+    id = "c1", title = "First", parent_id = "p", position = 0, done = true, revision = 2,
+})
+parent = child_done.items[1]
+assert(parent.children_open == 2 and parent.children_done == 1, "child done progress wrong")
+local child_deleted = Todos.merge_payload(child_done, "delete", nil, "c2")
+parent = child_deleted.items[1]
+assert(parent.children_total == 2 and parent.children_open == 1 and parent.children_done == 1,
+    "delete child progress wrong")
+local child_moved = Todos.merge_payload(child_deleted, "move", {
+    id = "c1", title = "First", parent_id = nil, position = 0, done = true, revision = 3,
+})
+parent = child_moved.items[1]
+assert(parent.children_total == 1 and parent.children_open == 1 and parent.children_done == 0,
+    "move child progress wrong")
+local moved_root
+for _, item in ipairs(child_moved.items) do
+    if item.id == "c1" then moved_root = item break end
+end
+assert(moved_root and moved_root.parent_id == nil, "moved child must become a root")
+
+print("OK todos client smoke: /todos JSON, due dates/filters, per-tag markdown URL, CRUD, details, tags, local merge, bearer, validation, hierarchy/move/progress")

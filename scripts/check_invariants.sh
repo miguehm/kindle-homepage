@@ -331,6 +331,18 @@ if ! grep -q 'function Http.post_json' kindlehome.koplugin/lib/http.lua \
     echo "FAIL: TODO'S module wiring incomplete"
     fail=1
 fi
+if ! grep -q 'Todos.API_VERSION = 2' kindlehome.koplugin/lib/todos.lua \
+        || ! grep -q 'function Todos.move' kindlehome.koplugin/lib/todos.lua \
+        || ! grep -q 'function Todos.order_items' kindlehome.koplugin/lib/todos.lua \
+        || ! grep -q 'cache_schema_mismatch' kindlehome.koplugin/lib/todos_state.lua \
+        || ! grep -q 'parent_id' kindlehome.koplugin/lib/dashboard_model.lua \
+        || ! grep -q 'Theme.space.gutter' kindlehome.koplugin/ui/widget/todos_card.lua \
+        || ! grep -q 'on_more' kindlehome.koplugin/ui/widget/todos_card.lua \
+        || ! grep -q 'todos_has_children' kindlehome.koplugin/ui/messages.lua \
+        || [ ! -f kindlehome.koplugin/assets/icons/action/more.svg ]; then
+    echo "FAIL: TODO 2.0 hierarchy/move/progress contract incomplete"
+    fail=1
+fi
 if ! grep -q 'Theme.icon_file(callbacks.plugin_dir, "action", "refresh")' \
         kindlehome.koplugin/ui/widget/todos_card.lua \
         || ! grep -q 'Theme.icon_file(plugin_dir, "action", "refresh")' \

@@ -5,6 +5,7 @@ local PLUGIN = (arg and arg[1] or ".") .. "/"
 local SCREEN_W, SCREEN_H, SCROLLBAR = 1200, 1600, 12
 local captured_shell, shown, dispatched, notices, scheduled = nil, 0, {}, {}, {}
 local inputs, dialogs, confirms, viewers, tap_icons, datepickers = {}, {}, {}, {}, {}, {}
+local action_dialogs, touch_menus = {}, {}
 local writes = {}
 local dirty_calls, body_updates, UIManager = {}, 0, nil
 
@@ -26,6 +27,7 @@ package.preload["device"] = function()
             scaleBySize = function(_, n) return math.floor(n * 2) end,
             getWidth = function() return SCREEN_W end,
             getHeight = function() return SCREEN_H end,
+            getSize = function() return { w = SCREEN_W, h = SCREEN_H } end,
         },
         getPowerDevice = function()
             return { getCapacity = function() return 90 end, isCharging = function() return false end }
@@ -304,6 +306,16 @@ package.preload["ui/widget/confirmbox"] = function()
     function M:new(o) confirms[#confirms + 1] = o; return o end
     return M
 end
+package.preload["ui/widget/buttondialog"] = function()
+    local M = {}
+    function M:new(o) action_dialogs[#action_dialogs + 1] = o; return o end
+    return M
+end
+package.preload["ui/widget/touchmenu"] = function()
+    local M = {}
+    function M:new(o) touch_menus[#touch_menus + 1] = o; return o end
+    return M
+end
 package.preload["lib/logger"] = function()
     return { info = function() end, warn = function() end, err = function() end }
 end
@@ -326,7 +338,7 @@ end
 local today_due, past_due = due_date(0), due_date(-2)
 
 local state_payload = {
-    schema_version = 1,
+    schema_version = 2,
     counts = { open = 2, done = 1, total = 3, due_soon = 1, overdue = 1 },
     tags = {
         { tag = "casa", open = 1, done = 0, total = 1, due_soon = 1, overdue = 0 },
@@ -339,11 +351,33 @@ local state_payload = {
         { id = "c3", title = "Revisar correo", tags = { "trabajo" }, details = "", due_date = today_due, done = true, done_at = "2026-11-22T15:00:00Z", revision = 2 },
     },
 }
+local hierarchy_payload = {
+    schema_version = 2,
+    filter = { status = "all", sort = "position" },
+    counts = { open = 3, done = 1, total = 4, due_soon = 0, overdue = 0 },
+    tags = {
+        { tag = "casa", open = 2, done = 0, total = 2, due_soon = 0, overdue = 0 },
+        { tag = "trabajo", open = 0, done = 1, total = 1, due_soon = 0, overdue = 0 },
+    },
+    truncated = false,
+    items = {
+        { id = "p", title = "Proyecto", tags = { "casa" }, parent_id = nil, position = 0,
+          children_total = 2, children_open = 1, children_done = 1, done = false, revision = 1 },
+        { id = "c1", title = "Hija uno", tags = { "casa" }, parent_id = "p", position = 0,
+          done = false, revision = 1 },
+        { id = "c2", title = "Hija dos", tags = { "trabajo" }, parent_id = "p", position = 1,
+          done = true, done_at = "2026-11-22T15:00:00Z", revision = 1 },
+        { id = "q", title = "Otra raíz", tags = {}, parent_id = nil, position = 1,
+          done = false, revision = 1 },
+    },
+}
+
 local applied = 0
+local active_payload = state_payload
 package.preload["lib/todos_state"] = function()
     return {
         load = function()
-            return { status = "ok", line = "TODO'S — 2 open, 1 done", payload = state_payload,
+            return { status = "ok", line = "TODO'S — 2 open, 1 done", payload = active_payload,
                      fetched_at = os.time(), stale = false }
         end,
         apply = function(_, _payload) applied = applied + 1 end,
@@ -385,6 +419,10 @@ package.preload["lib/todos"] = function()
             if old and old.done ~= task.done then
                 if task.done then d_open, d_done = -1, 1 else d_open, d_done = 1, -1 end
             end
+        elseif action == "move" and task then
+            for index, item in ipairs(items) do
+                if item.id == task.id then items[index] = task break end
+            end
         elseif action == "delete" then
             for index, item in ipairs(items) do
                 if item.id == tostring(id) then
@@ -407,15 +445,19 @@ package.preload["lib/todos"] = function()
             return value == nil or value == "" or type(value) == "string"
                 and value:match("^%d%d%d%d%-%d%d%-%d%d$") ~= nil
         end,
-        create = function(_, text, tags, details, due)
-            table.insert(writes, { kind = "create", text = text, tags = tags, details = details, due = due })
+        create = function(_, text, tags, details, due, opts)
+            local parent_id = opts and opts.parent_id or nil
+            table.insert(writes, { kind = "create", text = text, tags = tags, details = details, due = due,
+                                   parent_id = parent_id })
             return success(nil, { id = "new1", title = text, tags = tags or {}, details = details,
+                                  parent_id = parent_id, position = 0,
+                                  children_total = 0, children_open = 0, children_done = 0,
                                   due_date = due, done = false, revision = 1 })
         end,
         update = function(_, id, patch)
             table.insert(writes, { kind = "update", id = id, patch = patch })
             local original = {}
-            for _, item in ipairs(state_payload.items) do
+            for _, item in ipairs(active_payload.items) do
                 if item.id == id then
                     for k, v in pairs(item) do original[k] = v end
                     break
@@ -432,6 +474,17 @@ package.preload["lib/todos"] = function()
             return success(id, original)
         end,
         delete_task = function(_, id) table.insert(writes, { kind = "delete", id = id }); return { ok = true, status = 204 } end,
+        move = function(_, id, parent_id, position)
+            table.insert(writes, { kind = "move", id = id, parent_id = parent_id, position = position })
+            local original = {}
+            for _, item in ipairs(active_payload.items) do
+                if item.id == id then for k, v in pairs(item) do original[k] = v end break end
+            end
+            original.parent_id = parent_id
+            original.position = position or 0
+            original.revision = (original.revision or 1) + 1
+            return success(id, original)
+        end,
         merge_payload = merge,
         parse_tags = function(input)
             local out = {}
@@ -598,6 +651,33 @@ local article_view = {
     will_open_in_reader = function() return false end,
     show = function(_, doc) article_doc = doc end,
 }
+-- hnmd 2.0.0: one-level forest, progress and filtered-view promotion.
+local hierarchy_state = { todos = { status = "ok", payload = hierarchy_payload, fetched_at = os.time() } }
+local hierarchy_model = DashboardModel.build_todos(hierarchy_state, { task_rows = 10 })
+assert(#hierarchy_model.todos.items == 4
+    and hierarchy_model.todos.items[1].id == "p"
+    and hierarchy_model.todos.items[2].id == "c1"
+    and hierarchy_model.todos.items[3].id == "c2"
+    and hierarchy_model.todos.items[4].id == "q", "hierarchy order wrong")
+assert(hierarchy_model.todos.items[1].depth == 0
+    and hierarchy_model.todos.items[2].depth == 1
+    and hierarchy_model.todos.items[3].depth == 1
+    and hierarchy_model.todos.items[4].depth == 0, "hierarchy depth wrong")
+assert(hierarchy_model.todos.items[1].meta:find("1/2 subtasks", 1, true) ~= nil,
+    "parent progress missing from row meta")
+local hierarchy_open = DashboardModel.build_todos(hierarchy_state, { task_rows = 10, status_filter = "open" })
+assert(#hierarchy_open.todos.items == 3 and hierarchy_open.todos.items[2].id == "c1"
+    and hierarchy_open.todos.items[3].id == "q",
+    "open filter must keep the open child under the parent")
+local hierarchy_done = DashboardModel.build_todos(hierarchy_state, { task_rows = 10, status_filter = "done" })
+assert(#hierarchy_done.todos.items == 1 and hierarchy_done.todos.items[1].id == "c2"
+    and hierarchy_done.todos.items[1].depth == 0,
+    "a done child whose open parent is filtered out must be promoted to a root")
+local hierarchy_tag = DashboardModel.build_todos(hierarchy_state, { task_rows = 10, tag_filter = "trabajo" })
+assert(#hierarchy_tag.todos.items == 1 and hierarchy_tag.todos.items[1].id == "c2"
+    and hierarchy_tag.todos.items[1].depth == 0,
+    "a filtered child without its parent must be promoted to a root")
+
 local view = TodosView:new{
     config = config, paths = { article_md_path = function() return "/tmp/todos.md" end },
     actions = actions, article_view = article_view, plugin_dir = PLUGIN,
@@ -1062,5 +1142,106 @@ assert(fill_content[8].tag == "divider" and fill_content[9].tag == "pager",
     "the divider + pager pair must stay last after the fill")
 assert(fill_card.fill_info == nil, "apply_fill must consume its info")
 
+-- hnmd 2.0.0 UI: tree rows, progress, More menu, subtask create, move and
+-- parent-delete guard.
+active_payload = hierarchy_payload
+local function count_more_icons()
+    local n = 0
+    for _, widget in ipairs(tap_icons) do
+        if type(widget.file) == "string" and widget.file:find("more.svg", 1, true) then n = n + 1 end
+    end
+    return n
+end
+local more_before = count_more_icons()
+local hview = TodosView:new{
+    config = config, paths = { article_md_path = function() return "/tmp/todos.md" end },
+    actions = actions, article_view = article_view, plugin_dir = PLUGIN,
+}
+hview.status_filter = "all"
+hview:show({ allow_network = false })
+assert(#hview.model.todos.items == 4 and hview.model.todos.items[2].depth == 1,
+    "view must build the hierarchy forest")
+assert(count_more_icons() >= more_before + 4, "each task row must offer a More icon")
+local more_widget
+for i = #tap_icons, 1, -1 do
+    local widget = tap_icons[i]
+    if type(widget.file) == "string" and widget.file:find("more.svg", 1, true) then
+        more_widget = widget
+        break
+    end
+end
+assert(more_widget and type(more_widget.on_tap) == "function", "More row action is not wired")
+more_widget:onTapIcon()
+assert(action_dialogs[#action_dialogs] and action_dialogs[#action_dialogs].title == "Task actions",
+    "More icon must open the task action dialog")
+local hierarchy_rows = hview.model.todos.items
+hview:view_task(hierarchy_rows[1])
+assert(viewers[#viewers].text:find("Subtasks: 1/2 done", 1, true) ~= nil,
+    "read-only view must show child progress")
+assert(viewers[#viewers].text:find("Hija uno", 1, true) ~= nil
+    and viewers[#viewers].text:find("Hija dos", 1, true) ~= nil,
+    "read-only view must list subtasks")
+
+hview:choose_parent("c1")
+local parent_picker = touch_menus[#touch_menus]
+assert(parent_picker and parent_picker.tab_item_table and parent_picker.tab_item_table[1],
+    "parent picker menu missing")
+local parent_items = parent_picker.tab_item_table[1]
+local picked = false
+for _, item in ipairs(parent_items) do
+    if item.text == "Otra raíz" and type(item.callback) == "function" then
+        item.callback()
+        picked = true
+        break
+    end
+end
+assert(picked and writes[#writes].kind == "move" and writes[#writes].parent_id == "q",
+    "parent picker must move the task")
+
+hview:show_task_actions("p")
+local parent_actions = action_dialogs[#action_dialogs]
+assert(parent_actions and parent_actions.title == "Task actions", "parent action dialog missing")
+local labels = {}
+for _, row in ipairs(parent_actions.buttons or {}) do
+    for _, button in ipairs(row or {}) do labels[#labels + 1] = button.text end
+end
+assert(#labels > 0 and labels[1] == "Add subtask…", "root must offer Add subtask")
+hview:choose_parent("p")
+assert(notices[#notices] == "Task has subtasks; delete them first.",
+    "a parent with children cannot be moved under another task")
+
+local inherited = hview:_subtask_tags(hview:get_task("p"))
+assert(#inherited == 1 and inherited[1] == "casa",
+    "a subtask must prefill the parent's tags")
+hview.tag_filter = "trabajo"
+inherited = hview:_subtask_tags(hview:get_task("p"))
+assert(#inherited == 2 and inherited[1] == "casa" and inherited[2] == "trabajo",
+    "parent tags must come before the active filter tag")
+hview.tag_filter = nil
+
+hview:add_subtask("p")
+local subtask_dialog = dialogs[#dialogs]
+assert(subtask_dialog and subtask_dialog.title == "New subtask", "subtask editor missing")
+assert(subtask_dialog:getFields()[2] == "casa", "subtask tags must be prefilled in the editor")
+subtask_dialog.fields[1].text = "Hija nueva"
+subtask_dialog.buttons[1][2].callback()
+assert(writes[#writes].kind == "create" and writes[#writes].parent_id == "p",
+    "add subtask must create with parent_id")
+assert(writes[#writes].tags and writes[#writes].tags[1] == "casa",
+    "the prefilled parent tag must be sent explicitly")
+
+hview:move_task_by("c2", -1)
+assert(writes[#writes].kind == "move" and writes[#writes].id == "c2"
+    and writes[#writes].parent_id == "p" and writes[#writes].position == 0,
+    "Move up must send the previous sibling position")
+
+local confirms_before = #confirms
+local notices_before = #notices
+hview:delete_task("p")
+assert(#confirms == confirms_before, "parent delete must be blocked before confirmation")
+assert(notices[#notices] == "Task has subtasks; delete them first.",
+    "parent delete must explain that subtasks are required")
+
 print("OK todos UI smoke: model=3 tasks nav=3 rows=" .. tostring(#rows)
-    .. " grown=" .. tostring(grown_body.rows) .. " writes=" .. tostring(#writes))
+    .. " grown=" .. tostring(grown_body.rows) .. " writes=" .. tostring(#writes)
+    .. " hierarchy/more/move")
