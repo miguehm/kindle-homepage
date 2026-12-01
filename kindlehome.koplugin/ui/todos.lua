@@ -87,6 +87,9 @@ function TodosView:new(opts)
         tag_index = {},
         tag_filter = nil,
         status_filter = "open",
+        scope_parent = nil,
+        scope_title = nil,
+        scope_return = nil,
         last_state = nil,
         refreshing = false,
         _refresh_scheduled = false,
@@ -414,6 +417,9 @@ function TodosView:_new_task_tags()
 end
 
 function TodosView:add_task()
+    if self.scope_parent then
+        return self:add_subtask(self.scope_parent)
+    end
     self:prompt_task(_("New task"), "", self:_new_task_tags(), "", "", function(text, tags, details, due)
         if text == "" then return false, Messages.for_kind("todos_invalid_text") end
         local err = details_error(details)
@@ -596,7 +602,6 @@ function TodosView:choose_parent(id)
             items[#items + 1] = {
                 text = root.title or root.id,
                 callback = function()
-                    UIManager:close(items.container)
                     self:move_task(id, root.id, self:_child_count(root.id))
                 end,
             }
@@ -610,7 +615,7 @@ function TodosView:choose_parent(id)
     items.icon = "appbar.menu"
     items[#items + 1] = {
         text = _("Cancel"),
-        callback = function() UIManager:close(items.container) end,
+        callback = function() end,
     }
 
     local container = CenterContainer:new{
@@ -623,10 +628,53 @@ function TodosView:choose_parent(id)
         tab_item_table = { items },
         show_parent = container,
     }
-    items.container = container
     menu.close_callback = function() UIManager:close(container) end
     container[1] = menu
     UIManager:show(container)
+end
+
+function TodosView:_header_title()
+    if self.scope_parent and self.scope_title then
+        return _("SUBTASKS") .. " — " .. tostring(self.scope_title)
+    end
+    return "TODO'S"
+end
+
+function TodosView:open_subtasks(parent_id)
+    local parent = self:get_task(parent_id)
+    if not parent then
+        self:show_notice(Messages.for_kind("not_found"))
+        return
+    end
+    if self:_child_count(parent_id) == 0 then
+        self:show_notice(Messages.for_kind("todos_no_subtasks"))
+        return
+    end
+    if not self.scope_parent then
+        self.scope_return = {
+            tag_filter = self.tag_filter,
+            status_filter = self.status_filter,
+            todos_page = self.todos_page,
+        }
+    end
+    self.scope_parent = parent_id
+    self.scope_title = parent.title or parent.id
+    self.tag_filter = nil
+    self.status_filter = "all"
+    self.todos_page = 1
+    self:show({ state = self.last_state, allow_network = false, force_full = true })
+end
+
+function TodosView:close_subtasks()
+    if not self.scope_parent then return end
+    local ret = self.scope_return or {}
+    self.scope_parent = nil
+    self.scope_title = nil
+    self.scope_return = nil
+    self.tag_filter = ret.tag_filter
+    self.status_filter = ret.status_filter or "open"
+    self.todos_page = ret.todos_page or 1
+    self:show({ state = self.last_state, allow_network = false, force_full = true })
 end
 
 function TodosView:show_task_actions(id)
@@ -643,21 +691,31 @@ function TodosView:show_task_actions(id)
 
     local dialog
     local buttons = {}
-    local function add(label, callback)
-        buttons[#buttons + 1] = { { text = label, callback = function()
-            UIManager:close(dialog)
-            callback()
-        end } }
+    local function add(label, callback, enabled)
+        buttons[#buttons + 1] = { {
+            text = label,
+            enabled = enabled ~= false,
+            callback = function()
+                UIManager:close(dialog)
+                callback()
+            end,
+        } }
     end
 
     if task.parent_id == nil then
+        local child_count = self:_child_count(id)
+        if child_count > 0 then
+            add(string.format(_("Open subtasks (%d)…"), child_count), function()
+                self:open_subtasks(id)
+            end)
+        end
         add(_("Add subtask…"), function() self:add_subtask(id) end)
     end
-    if index and index > 1 then
-        add(_("Move up"), function() self:move_task_by(id, -1) end)
-    end
-    if index and index < #siblings then
-        add(_("Move down"), function() self:move_task_by(id, 1) end)
+    if #siblings > 1 then
+        add(_("Move up"), function() self:move_task_by(id, -1) end,
+            index ~= nil and index > 1)
+        add(_("Move down"), function() self:move_task_by(id, 1) end,
+            index ~= nil and index < #siblings)
     end
     if task.parent_id == nil then
         if math.max(tonumber(task.children_total) or 0, self:_child_count(id)) == 0 then
@@ -793,6 +851,7 @@ function TodosView:open_tag(tag)
 end
 
 function TodosView:set_tag_filter(tag)
+    if self.scope_parent then return end
     tag = tostring(tag or "")
     if tag == "all" then tag = "" end
     self.tag_filter = tag ~= "" and tag or nil
@@ -880,7 +939,10 @@ function TodosView:handle_link(uri)
 
     local tab = uri:match("^kh:nav:(.+)$")
     if tab then
-        if tab == "todos" then return true end
+        if tab == "todos" then
+            if self.scope_parent then self:close_subtasks() end
+            return true
+        end
         if self.actions then
             self.actions:dispatch("nav", { from = "todos", tab = tab })
         else
@@ -894,6 +956,8 @@ function TodosView:handle_link(uri)
     if cmd == "toggle" and arg ~= "" then self:toggle_task(arg); return true end
     if cmd == "rename" and arg ~= "" then self:rename_task(arg); return true end
     if cmd == "more" and arg ~= "" then self:show_task_actions(arg); return true end
+    if cmd == "subtasks" and arg ~= "" then self:open_subtasks(arg); return true end
+    if cmd == "back" then self:close_subtasks(); return true end
     if cmd == "delete" and arg ~= "" then self:delete_task(arg); return true end
     if cmd == "tag" and arg ~= "" then self:set_tag_filter(arg); return true end
     if cmd == "status" and arg ~= "" then self:set_status_filter(arg); return true end
@@ -953,6 +1017,8 @@ function TodosView:_build_model(rows, offset, page, pages)
         todos_pages = pages,
         tag_filter = self.tag_filter,
         status_filter = self.status_filter,
+        parent_id = self.scope_parent,
+        scope_title = self.scope_title,
         due_days = self.config and self.config:get("todos_due_soon_days") or nil,
         use_local = due_uses_local(self.config),
         show_tags = (not self.config) or self.config:get("todos_include_tags") ~= false,
@@ -976,6 +1042,7 @@ function TodosView:_section_signatures(model)
         layout = table.concat({ todos.total or 0, todos.visible_count or 0,
             todos.longest or 0, todos.rows_digest or 0,
             todos.active_tag or "", todos.active_status or "",
+            todos.scoped and 1 or 0, todos.scope_title or "",
             todos.message and 1 or 0, todos.truncated and 1 or 0,
             todos.partial and 1 or 0 }, ":"),
         nav = UiSignature.of(model.nav),
@@ -1044,6 +1111,7 @@ function TodosView:_body_callbacks(parent)
         on_view = function(row) self:view_task(row) end,
         on_edit = function(id) self:handle_link("kh:todos:rename:" .. id) end,
         on_more = function(id) self:show_task_actions(id) end,
+        on_back = self.scope_parent and function() self:close_subtasks() end or nil,
         on_tag = function(tag) self:handle_link("kh:todos:tag:" .. tag) end,
         on_status = function(status) self:handle_link("kh:todos:status:" .. status) end,
         on_tag_doc = function(tag) self:handle_link("kh:todos:tagdoc:" .. tag) end,
@@ -1089,8 +1157,9 @@ function TodosView:_update_sections(model, sections)
 end
 
 function TodosView:_shell_options()
+    local title = self:_header_title()
     return {
-        title = "TODO'S",
+        title = title,
         config = self.config,
         on_close = function() self:_shell_close() end,
         on_layout_change = function()
@@ -1098,7 +1167,7 @@ function TodosView:_shell_options()
         end,
         header_factory = function(width, parent)
             return DashboardHeader:new{
-                title = "TODO'S",
+                title = title,
                 config = self.config,
                 plugin_dir = self.plugin_dir,
                 show_parent = parent,

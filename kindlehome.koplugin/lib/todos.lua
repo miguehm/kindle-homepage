@@ -395,6 +395,36 @@ local function remove_item(items, target)
     return nil
 end
 
+local function sibling_less(a, b)
+    local pa, pb = tonumber(a.position) or 0, tonumber(b.position) or 0
+    if pa ~= pb then return pa < pb end
+    local ca, cb = tostring(a.created_at or ""), tostring(b.created_at or "")
+    if ca ~= cb then return ca < cb end
+    return tostring(a.id or "") < tostring(b.id or "")
+end
+
+-- The backend renumbers the whole sibling group on create/delete/move, but a
+-- write response only carries the changed task. Reindex locally so the next
+-- render does not depend on the deferred refresh (which may be skipped while
+-- offline).
+local function reindex_siblings(items, parent_id, moved, position)
+    local group = {}
+    for _, item in ipairs(items) do
+        local same_parent = (item.parent_id or nil) == (parent_id or nil)
+        if same_parent and (not moved or item.id ~= moved.id) then
+            group[#group + 1] = item
+        end
+    end
+    table.sort(group, sibling_less)
+    if moved then
+        local pos = tonumber(position) or 0
+        if pos < 0 then pos = 0 end
+        if pos > #group then pos = #group end
+        table.insert(group, pos + 1, moved)
+    end
+    for index, item in ipairs(group) do item.position = index - 1 end
+end
+
 -- Apply a local write to a cached todos payload. The server response is the
 -- authoritative task for create/update/move; delete needs only the id.
 --
@@ -437,8 +467,11 @@ function Todos.merge_payload(payload, action, task, id)
                     existing.done and 0 or -1, existing.done and -1 or 0)
                 adjust_parent_progress(items, changed.parent_id, 1,
                     changed.done and 0 or 1, changed.done and 1 or 0)
+                reindex_siblings(items, existing.parent_id, nil)
+                reindex_siblings(items, changed.parent_id, changed, changed.position)
             else
                 adjust_parent_progress(items, changed.parent_id, 0, d_open, d_done)
+                reindex_siblings(items, changed.parent_id, changed, changed.position)
             end
         else
             table.insert(items, changed)
@@ -448,6 +481,7 @@ function Todos.merge_payload(payload, action, task, id)
             end
             adjust_parent_progress(items, changed.parent_id, 1,
                 changed.done and 0 or 1, changed.done and 1 or 0)
+            reindex_siblings(items, changed.parent_id, changed, changed.position)
         end
     elseif action == "update" and changed then
         local existing = by_id[changed.id]
@@ -462,8 +496,11 @@ function Todos.merge_payload(payload, action, task, id)
                     existing.done and 0 or -1, existing.done and -1 or 0)
                 adjust_parent_progress(items, changed.parent_id, 1,
                     changed.done and 0 or 1, changed.done and 1 or 0)
+                reindex_siblings(items, existing.parent_id, nil)
+                reindex_siblings(items, changed.parent_id, changed, changed.position)
             else
                 adjust_parent_progress(items, changed.parent_id, 0, d_open, d_done)
+                reindex_siblings(items, changed.parent_id, nil)
             end
         else
             -- Outside the cached window: no counter delta can be known locally.
@@ -478,6 +515,10 @@ function Todos.merge_payload(payload, action, task, id)
                     existing.done and 0 or -1, existing.done and -1 or 0)
                 adjust_parent_progress(items, changed.parent_id, 1,
                     changed.done and 0 or 1, changed.done and 1 or 0)
+                reindex_siblings(items, existing.parent_id, nil)
+                reindex_siblings(items, changed.parent_id, changed, changed.position)
+            else
+                reindex_siblings(items, changed.parent_id, changed, changed.position)
             end
         else
             table.insert(items, changed)
@@ -492,6 +533,7 @@ function Todos.merge_payload(payload, action, task, id)
             end
             adjust_parent_progress(items, existing.parent_id, -1,
                 existing.done and 0 or -1, existing.done and -1 or 0)
+            reindex_siblings(items, existing.parent_id, nil)
         end
     end
 

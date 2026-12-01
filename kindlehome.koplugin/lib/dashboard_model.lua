@@ -538,7 +538,7 @@ end
 
 -- Build the local forest after tag/status filters. A row whose parent is not
 -- in the filtered set becomes a root, matching the server's filtered views.
-local function order_todo_rows(rows, mode, collapsed)
+local function order_todo_rows(rows, mode, collapsed, scoped)
     collapsed = type(collapsed) == "table" and collapsed or {}
     local by_id, roots, children = {}, {}, {}
     for _, row in ipairs(rows or {}) do by_id[row.id] = row end
@@ -553,11 +553,13 @@ local function order_todo_rows(rows, mode, collapsed)
         end
     end
 
-    if mode == "due" then
+    if mode == "due" and not scoped then
         table.sort(roots, row_due_less)
         for _, list in pairs(children) do table.sort(list, row_due_less) end
     else
-        table.sort(roots, row_root_position_less)
+        -- A scoped subtask list is a manual checklist: Open/Done is a filter,
+        -- not a section. Never let it override the server's position order.
+        table.sort(roots, scoped and row_position_less or row_root_position_less)
         for _, list in pairs(children) do table.sort(list, row_position_less) end
     end
 
@@ -581,6 +583,30 @@ local function order_todo_rows(rows, mode, collapsed)
     return out
 end
 
+local function counts_for_rows(rows, today, limit)
+    local out = { open = 0, done = 0, total = 0, due_soon = 0, overdue = 0 }
+    for _, row in ipairs(rows or {}) do
+        out.total = out.total + 1
+        if row.done then
+            out.done = out.done + 1
+        else
+            out.open = out.open + 1
+            local class = classify_due(row.due_date, today, limit)
+            if class == "due_soon" then out.due_soon = out.due_soon + 1
+            elseif class == "overdue" then out.overdue = out.overdue + 1 end
+        end
+    end
+    return out
+end
+
+local function scoped_empty(status)
+    if status == "open" then return "No open subtasks." end
+    if status == "done" then return "No done subtasks." end
+    if status == "due_soon" then return "No subtasks due soon." end
+    if status == "overdue" then return "No overdue subtasks." end
+    return "No subtasks."
+end
+
 function DashboardModel.build_todos(state, opts)
     state = state or {}
     opts = opts or {}
@@ -590,7 +616,9 @@ function DashboardModel.build_todos(state, opts)
     local todos_state = state.todos or {}
     local payload = todos_state.payload or {}
     local counts = payload.counts or {}
+    local scoped = opts.parent_id ~= nil
     local filter = opts.tag_filter or ""
+    if scoped then filter = "" end
     if filter == "all" then filter = "" end
     local status_filter = opts.status_filter or "all"
     if status_filter ~= "open" and status_filter ~= "done" and status_filter ~= "all"
@@ -612,16 +640,26 @@ function DashboardModel.build_todos(state, opts)
 
     -- One row per task, built once per state and reused by every packing
     -- probe. `tasks` keeps the filtered order and `longest` drives the layout
-    -- key/signature.
+    -- key/signature. In a parent scope, only direct children are rows; they
+    -- are rendered as roots so the normal row/pager machinery is reused.
     local all_rows, total_rows = cached_todo_rows(state, payload, today, limit, opts, now)
+    local scope_rows = all_rows
+    if scoped then
+        scope_rows = {}
+        for _, row in ipairs(all_rows) do
+            if row.parent_id == opts.parent_id then scope_rows[#scope_rows + 1] = row end
+        end
+        total_rows = #scope_rows
+        counts = counts_for_rows(scope_rows, today, limit)
+    end
     local filtered = {}
-    for _, row in ipairs(all_rows) do
+    for _, row in ipairs(scope_rows) do
         if matches_tag(row, filter) and matches_status(row, status_filter, today, limit) then
             filtered[#filtered + 1] = row
         end
     end
     local sort_mode = payload.filter and payload.filter.sort or "position"
-    local tasks = order_todo_rows(filtered, sort_mode, opts.collapsed)
+    local tasks = order_todo_rows(filtered, sort_mode, opts.collapsed, scoped)
     local longest = 0
     for _, row in ipairs(tasks) do
         local weight = #row.title + #(row.detail_preview or "") + (tonumber(row.depth) or 0)
@@ -642,7 +680,7 @@ function DashboardModel.build_todos(state, opts)
     }
 
     local chips = {}
-    if opts.show_tags ~= false then
+    if not scoped and opts.show_tags ~= false then
         table.insert(chips, {
             tag = "all", label = "No filter", count = status_count(counts, status_filter),
             active = filter == "", can_open = false,
@@ -691,7 +729,9 @@ function DashboardModel.build_todos(state, opts)
     local empty = nil
     if #tasks == 0 then
         local line = tostring(todos_state.line or "")
-        if filter == "" and #(payload.items or {}) == 0 and line:find("unavailable", 1, true) then
+        if scoped then
+            empty = scoped_empty(status_filter)
+        elseif filter == "" and #(payload.items or {}) == 0 and line:find("unavailable", 1, true) then
             empty = line
         elseif filter == UNTAGGED_FILTER then
             empty = "No untagged " .. status_word(status_filter) .. "."
@@ -711,8 +751,10 @@ function DashboardModel.build_todos(state, opts)
     end
 
     local todos_model = {
-        badge = "TODO",
-        title = "TASKS",
+        badge = scoped and "SUB" or "TODO",
+        title = scoped and "SUBTASKS" or "TASKS",
+        scoped = scoped,
+        scope_title = scoped and opts.scope_title or nil,
         clock_line = clock_line,
         items = visible,
         page = pages > 0 and page or 1,

@@ -41,11 +41,14 @@ function TodosBody.build_filters(model, config, content_w, callbacks)
         show_parent = callbacks.show_parent,
     })
     if status_chips then table.insert(group, status_chips) end
-    local chips = TagChips.build(model.todos, config, content_w, {
-        on_tag = callbacks.on_tag,
-        on_tag_doc = callbacks.on_tag_doc,
-        show_parent = callbacks.show_parent,
-    })
+    local chips = nil
+    if not model.todos.scoped then
+        chips = TagChips.build(model.todos, config, content_w, {
+            on_tag = callbacks.on_tag,
+            on_tag_doc = callbacks.on_tag_doc,
+            show_parent = callbacks.show_parent,
+        })
+    end
     if chips then
         if #group > 0 then table.insert(group, DesignText.span(config, Theme.space.sm)) end
         table.insert(group, chips)
@@ -96,6 +99,7 @@ local function layout_key(model, config, viewport_h, content_w, fixed)
         todos.total or 0, todos.visible_count or 0, todos.longest or 0,
         todos.rows_digest or 0,
         todos.active_tag or "", todos.active_status or "",
+        todos.scoped and 1 or 0, todos.scope_title or "",
         todos.message and 1 or 0, todos.truncated and 1 or 0, todos.partial and 1 or 0,
     }, ":")
 end

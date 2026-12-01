@@ -361,4 +361,42 @@ for _, item in ipairs(child_moved.items) do
 end
 assert(moved_root and moved_root.parent_id == nil, "moved child must become a root")
 
-print("OK todos client smoke: /todos JSON, due dates/filters, per-tag markdown URL, CRUD, details, tags, local merge, bearer, validation, hierarchy/move/progress")
+-- A move response contains only the moved task; the client must reindex the
+-- old/new sibling groups locally so the order changes before the refresh.
+local reorder = {
+    filter = { status = "all", sort = "position" },
+    counts = { open = 3, done = 0, total = 3 }, tags = {},
+    items = {
+        { id = "p", title = "Parent", parent_id = nil, position = 0, done = false, revision = 1 },
+        { id = "c1", title = "One", parent_id = "p", position = 0, done = false, revision = 1 },
+        { id = "c2", title = "Two", parent_id = "p", position = 1, done = false, revision = 1 },
+    },
+}
+local moved_down = Todos.merge_payload(reorder, "move", {
+    id = "c1", title = "One", parent_id = "p", position = 1, done = false, revision = 2,
+})
+local positions = {}
+for _, item in ipairs(moved_down.items) do positions[item.id] = item.position end
+assert(positions.c2 == 0 and positions.c1 == 1,
+    "moving down must reindex both children locally")
+local moved_root = Todos.merge_payload(moved_down, "move", {
+    id = "c1", title = "One", parent_id = nil, position = 0, done = false, revision = 3,
+})
+positions = {}
+for _, item in ipairs(moved_root.items) do positions[item.id] = item.position end
+assert(positions.c1 == 0 and positions.p == 1 and positions.c2 == 0,
+    "moving to root must reindex the old and new sibling groups")
+local with_third = Todos.merge_payload(reorder, "create", {
+    id = "c3", title = "Three", parent_id = "p", position = 2, done = false, revision = 1,
+})
+positions = {}
+for _, item in ipairs(with_third.items) do positions[item.id] = item.position end
+assert(positions.c1 == 0 and positions.c2 == 1 and positions.c3 == 2,
+    "create must keep sibling positions contiguous")
+local after_delete = Todos.merge_payload(with_third, "delete", nil, "c1")
+positions = {}
+for _, item in ipairs(after_delete.items) do positions[item.id] = item.position end
+assert(positions.c2 == 0 and positions.c3 == 1,
+    "delete must keep the remaining sibling positions contiguous")
+
+print("OK todos client smoke: /todos JSON, due dates/filters, per-tag markdown URL, CRUD, details, tags, local merge, bearer, validation, hierarchy/move/progress/reindex")

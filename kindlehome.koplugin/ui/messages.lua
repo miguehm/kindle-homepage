@@ -32,6 +32,7 @@ local MAP = {
     todos_moved = "Task moved.",
     todos_deleted = "Task deleted.",
     todos_has_children = "Task has subtasks; delete them first.",
+    todos_no_subtasks = "Task has no subtasks.",
     todos_invalid_parent = "Choose a valid top-level parent.",
     todos_no_parent = "No other top-level tasks.",
     todos_invalid_position = "Invalid order position.",

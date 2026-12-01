@@ -678,6 +678,32 @@ assert(#hierarchy_tag.todos.items == 1 and hierarchy_tag.todos.items[1].id == "c
     and hierarchy_tag.todos.items[1].depth == 0,
     "a filtered child without its parent must be promoted to a root")
 
+-- In a scoped subtask list the manual position wins over Open/Done; the
+-- latter is only a filter, not a section.
+local mixed_payload = {
+    schema_version = 2,
+    filter = { status = "all", sort = "position" },
+    counts = { open = 1, done = 1, total = 2 },
+    tags = {},
+    items = {
+        { id = "mp", title = "Mixed parent", parent_id = nil, position = 0,
+          children_total = 2, children_open = 1, children_done = 1, done = false, revision = 1 },
+        { id = "open1", title = "Open child", parent_id = "mp", position = 1,
+          done = false, revision = 1 },
+        { id = "done1", title = "Done child", parent_id = "mp", position = 0,
+          done = true, revision = 1 },
+    },
+}
+local mixed_scope = DashboardModel.build_todos({
+    todos = { status = "ok", payload = mixed_payload, fetched_at = os.time() },
+}, {
+    parent_id = "mp", status_filter = "all", task_rows = 10,
+})
+assert(#mixed_scope.todos.items == 2
+    and mixed_scope.todos.items[1].id == "done1"
+    and mixed_scope.todos.items[2].id == "open1",
+    "scoped subtasks must follow position even when done/open are mixed")
+
 local view = TodosView:new{
     config = config, paths = { article_md_path = function() return "/tmp/todos.md" end },
     actions = actions, article_view = article_view, plugin_dir = PLUGIN,
@@ -1182,6 +1208,91 @@ assert(viewers[#viewers].text:find("Hija uno", 1, true) ~= nil
     and viewers[#viewers].text:find("Hija dos", 1, true) ~= nil,
     "read-only view must list subtasks")
 
+hview:show_task_actions("p")
+local parent_actions = action_dialogs[#action_dialogs]
+assert(parent_actions and parent_actions.title == "Task actions", "parent action dialog missing")
+local labels = {}
+for _, row in ipairs(parent_actions.buttons or {}) do
+    for _, button in ipairs(row or {}) do labels[#labels + 1] = button.text end
+end
+assert(#labels >= 2 and labels[1] == "Open subtasks (2)…" and labels[2] == "Add subtask…",
+    "root must offer Open subtasks and Add subtask")
+
+-- The scoped view reuses the normal TODO'S rows and includes done children.
+hview.status_filter = "open"
+local open_subtasks_action
+for _, row in ipairs(parent_actions.buttons or {}) do
+    for _, button in ipairs(row or {}) do
+        if type(button.text) == "string" and button.text:find("Open subtasks", 1, true) then
+            open_subtasks_action = button
+        end
+    end
+end
+assert(open_subtasks_action and type(open_subtasks_action.callback) == "function",
+    "Open subtasks action is not wired")
+open_subtasks_action.callback()
+assert(hview.scope_parent == "p" and hview.model.todos.scoped == true
+    and hview.model.todos.title == "SUBTASKS"
+    and hview.model.todos.scope_title == "Proyecto",
+    "scope must switch TODO'S to the parent's subtasks")
+assert(#hview.model.todos.items == 2 and hview.model.todos.items[1].id == "c1"
+    and hview.model.todos.items[2].id == "c2", "scope must include open and done children")
+assert(hview.model.todos.items[2].done == true, "done children must stay visible in scope")
+assert(#hview.model.todos.tags == 0, "scope must hide global tag chips")
+assert(hview.model.todos.status_chips[1].count == 1
+    and hview.model.todos.status_chips[2].count == 1
+    and hview.model.todos.status_chips[3].count == 2,
+    "scope status counters must use only the children")
+local function action_buttons(id)
+    hview:show_task_actions(id)
+    local dialog = action_dialogs[#action_dialogs]
+    local out = {}
+    for _, row in ipairs(dialog.buttons or {}) do
+        for _, button in ipairs(row or {}) do out[button.text] = button end
+    end
+    return out
+end
+local first_actions = action_buttons("c1")
+assert(first_actions["Move up"] and first_actions["Move down"],
+    "first sibling must show both move options")
+assert(first_actions["Move up"].enabled == false
+    and first_actions["Move down"].enabled == true,
+    "first sibling must disable only Move up")
+local last_actions = action_buttons("c2")
+assert(last_actions["Move up"] and last_actions["Move down"],
+    "last sibling must show both move options")
+assert(last_actions["Move up"].enabled == true
+    and last_actions["Move down"].enabled == false,
+    "last sibling must disable only Move down")
+local back_button
+for i = #tap_icons, 1, -1 do
+    local widget = tap_icons[i]
+    if type(widget.file) == "string" and widget.file:find("prev.svg", 1, true) then
+        back_button = widget
+        break
+    end
+end
+assert(back_button and type(back_button.on_tap) == "function", "scope back button missing")
+hview:move_task_by("c2", -1)
+assert(writes[#writes].kind == "move" and writes[#writes].id == "c2"
+    and writes[#writes].parent_id == "p" and writes[#writes].position == 0,
+    "a done child must be movable inside the scope")
+hview:add_task()
+local scoped_add = dialogs[#dialogs]
+assert(scoped_add and scoped_add.title == "New subtask",
+    "the + inside a scope must create a subtask")
+assert(scoped_add:getFields()[2] == "casa",
+    "a scoped + must prefill the parent's tags")
+scoped_add.fields[1].text = "Hija desde scope"
+scoped_add.buttons[1][2].callback()
+assert(writes[#writes].kind == "create" and writes[#writes].parent_id == "p",
+    "the scoped + must send parent_id")
+back_button:onTapIcon()
+assert(hview.scope_parent == nil and not hview.model.todos.scoped,
+    "Back must restore the main TODO'S view")
+assert(hview.status_filter == "open", "Back must restore the previous status filter")
+hview.status_filter = "all"
+
 hview:choose_parent("c1")
 local parent_picker = touch_menus[#touch_menus]
 assert(parent_picker and parent_picker.tab_item_table and parent_picker.tab_item_table[1],
@@ -1198,14 +1309,6 @@ end
 assert(picked and writes[#writes].kind == "move" and writes[#writes].parent_id == "q",
     "parent picker must move the task")
 
-hview:show_task_actions("p")
-local parent_actions = action_dialogs[#action_dialogs]
-assert(parent_actions and parent_actions.title == "Task actions", "parent action dialog missing")
-local labels = {}
-for _, row in ipairs(parent_actions.buttons or {}) do
-    for _, button in ipairs(row or {}) do labels[#labels + 1] = button.text end
-end
-assert(#labels > 0 and labels[1] == "Add subtask…", "root must offer Add subtask")
 hview:choose_parent("p")
 assert(notices[#notices] == "Task has subtasks; delete them first.",
     "a parent with children cannot be moved under another task")
@@ -1229,11 +1332,6 @@ assert(writes[#writes].kind == "create" and writes[#writes].parent_id == "p",
     "add subtask must create with parent_id")
 assert(writes[#writes].tags and writes[#writes].tags[1] == "casa",
     "the prefilled parent tag must be sent explicitly")
-
-hview:move_task_by("c2", -1)
-assert(writes[#writes].kind == "move" and writes[#writes].id == "c2"
-    and writes[#writes].parent_id == "p" and writes[#writes].position == 0,
-    "Move up must send the previous sibling position")
 
 local confirms_before = #confirms
 local notices_before = #notices

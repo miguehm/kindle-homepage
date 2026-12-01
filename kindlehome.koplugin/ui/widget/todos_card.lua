@@ -62,6 +62,12 @@ local function build_header(model, config, content_w, callbacks)
     -- reads as a hollow cross at small sizes. Ship a solid '+' instead, a
     -- size up from the row icons because it is the primary action.
     local plus_file = plugin_dir and Theme.icon_file(callbacks.plugin_dir, "action", "plus") or nil
+    local back = nil
+    if type(callbacks.on_back) == "function" then
+        local back_file = plugin_dir and Theme.icon_file(plugin_dir, "action", "prev") or nil
+        back = icon(config, back_file, "chevron.left", Theme.px(config, "icon"),
+            callbacks.on_back, callbacks.show_parent)
+    end
     local refresh = nil
     if type(callbacks.on_refresh) == "function" then
         refresh = icon(config, refresh_file, "cre.render.reload", Theme.px(config, "icon"),
@@ -72,8 +78,13 @@ local function build_header(model, config, content_w, callbacks)
     local status = model.refreshing and badge("Updating…", config) or nil
 
     local used = todo_badge:getSize().w + gap + title:getSize().w + add:getSize().w
+        + (back and (back:getSize().w + gap) or 0)
         + (refresh and refresh:getSize().w or 0)
         + (status and (status:getSize().w + gap) or 0)
+    if back then
+        table.insert(row, back)
+        table.insert(row, HorizontalSpan:new{ width = gap })
+    end
     table.insert(row, todo_badge)
     table.insert(row, HorizontalSpan:new{ width = gap })
     table.insert(row, title)
@@ -84,6 +95,7 @@ local function build_header(model, config, content_w, callbacks)
     end
     if refresh then table.insert(row, refresh) end
     table.insert(row, add)
+    row.back_button = back
     row.refresh_button = refresh
     row.add_button = add
     return row

@@ -338,6 +338,10 @@ if ! grep -q 'Todos.API_VERSION = 2' kindlehome.koplugin/lib/todos.lua \
         || ! grep -q 'parent_id' kindlehome.koplugin/lib/dashboard_model.lua \
         || ! grep -q 'Theme.space.gutter' kindlehome.koplugin/ui/widget/todos_card.lua \
         || ! grep -q 'on_more' kindlehome.koplugin/ui/widget/todos_card.lua \
+        || ! grep -q 'function TodosView:open_subtasks' kindlehome.koplugin/ui/todos.lua \
+        || ! grep -q 'Open subtasks (%d)' kindlehome.koplugin/ui/todos.lua \
+        || ! grep -q 'scope_parent' kindlehome.koplugin/ui/todos.lua \
+        || ! grep -q 'todos.scoped' kindlehome.koplugin/ui/todos_body.lua \
         || ! grep -q 'todos_has_children' kindlehome.koplugin/ui/messages.lua \
         || [ ! -f kindlehome.koplugin/assets/icons/action/more.svg ]; then
     echo "FAIL: TODO 2.0 hierarchy/move/progress contract incomplete"
