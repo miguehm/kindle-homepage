@@ -193,8 +193,16 @@ without editing `settings/kindlehome.lua`.
   **TODO'S requires hnmd 2.0.0.** Roots can own one level of subtasks; child
   rows are indented and a root's row shows its `done/total` progress. The
   server's manual order is authoritative. The row **More** action offers:
-  *Add subtask* (roots), *Move up/down*, *Make subtask* (roots without
-  children), *Change parent* and *Make top-level* (subtasks). Deleting a root
+  *Open subtasks* (roots with children), *Add subtask* (roots), *Move up/down*,
+  *Make subtask* (roots without children), *Change parent* and *Make top-level*
+  (subtasks). *Open subtasks* switches the same TODO'S list into a scope
+  filtered to that parent, with the normal rows, buttons and pagination. It
+  starts in **All**, so completed subtasks are visible and can be edited,
+  toggled, reordered, made top-level, moved under another parent or deleted;
+  status chips are scoped to the children and tag chips are hidden. The `+`
+  button inside the scope creates another subtask of that parent. Move up/down
+  shows both directions (the boundary direction is disabled) and updates the
+  order immediately. A back control returns to the previous filters/page. Deleting a root
   with subtasks is blocked until they are deleted; tagging a subtask does not
   affect its parent. Creating a subtask prefills the editable Tags field with
   the parent's tags first and then the active tag filter if it still fits; this

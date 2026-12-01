@@ -1302,3 +1302,43 @@ Estado: implementada en repo; verificación en PW5 pendiente.
 Pendiente en PW5: instalar 3.0.0 sobre 2.26.0, crear raíz/subtareas, comprobar
 indentación/progreso, More, move/reparent, borrado bloqueado y que una caché
 1.x se descarta sin pintar la lista plana.
+
+## Fase 30 — Subtareas en el TODO'S existente (2026-11-30)
+
+Estado: implementada en repo; verificación en PW5 pendiente.
+
+- `ui/todos.lua`: `Open subtasks (n)…` en el More de una raíz con hijos.
+- `open_subtasks`/`close_subtasks`: modo scoped en el mismo `TodosView`, con
+  `scope_parent`, título dinámico y retorno a los filtros/página anteriores.
+- `lib/dashboard_model.lua`: `opts.parent_id` filtra a los hijos, los pinta como
+  raíces y calcula contadores de status solo sobre el scope. Las tags no se
+  muestran dentro del scope.
+- `ui/todos_body.lua`: oculta los chips de tag en scoped; conserva status chips
+  y paginación por altura.
+- `ui/widget/todos_card.lua`: botón Back en la cabecera de la tarjeta y título
+  **SUBTASKS**.
+- No hay `TouchMenu` para gestionar subtareas; se reutilizan las filas,
+  checkbox, lápiz, More y papelera actuales. Editar/mover una subtarea hecha
+  conserva `done`; solo el toggle lo cambia. El `+` de la tarjeta dentro del
+  scope crea una hija del padre explorado, no una raíz.
+- `lib/todos.lua`: `reindex_siblings` replica la renumeración del backend en
+  create/delete/move. La respuesta de movimiento solo trae la tarea movida; sin
+  este paso el orden optimista quedaba empatado hasta el refresco.
+- `show_task_actions`: muestra Move up/down siempre que haya hermanos y
+  deshabilita solo el borde; antes ocultaba una de las dos opciones.
+- `dashboard_model.order_todo_rows`: en scoped ordena por `position` sin la
+  partición Open/Done de las raíces. Sin esto, mover una subtarea hecha entre
+  abiertas parecía un no-op aunque el backend y el merge ya hubieran cambiado
+  `position`.
+- No hay cambios de backend: el scope usa el payload actual y `move`.
+
+### Verificación (2026-11-30, Linux dev)
+
+| Gate | Resultado | Evidencia |
+| --- | --- | --- |
+| `./scripts/check_lua51.sh` | PASS | Todos los módulos parsean con `luac5.1` |
+| `./scripts/check_invariants.sh` | PASS | Invariantes del plugin intactos |
+| `./scripts/smoke_ui.sh` | PASS | Scope, subtarea hecha, status scoped, tags ocultos y Back |
+
+Pendiente en PW5: abrir Open subtasks en una raíz, comprobar subtareas hechas,
+editar/mover una hecha, usar Back y verificar paginación con muchos hijos.

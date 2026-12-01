@@ -1,5 +1,29 @@
 # Changelog
 
+## [3.1.0] - 2026-11-30
+
+### Added
+- **Open a parent's subtasks inside TODO'S.** The parent's **More** menu adds
+  **Open subtasks (n)…**. It switches the existing TODO'S list into a scoped
+  mode filtered to that parent, reusing the normal rows, controls, status chips
+  and height-based pagination. No extra panel or native menu is used for the
+  subtasks themselves.
+- The scope starts in **All**, so completed subtasks are visible and can be
+  edited, toggled, moved, made top-level, reparented or deleted with the normal
+  row actions. Tag chips are hidden; status counters are calculated only over
+  the parent's children. The TASKS `+` inside the scope creates a subtask of the
+  parent being explored (with the same editable parent-tag prefill), not a new
+  root task.
+- A back control in the TASKS card returns to the previous TODO'S tag/status
+  filter and page. Tapping the TODO'S bottom tab while scoped also exits the
+  scope. Editing or moving a done child does not change its state.
+- Move up/down now shows both directions with the invalid boundary disabled,
+  and the optimistic merge reindexes the old/new sibling groups locally. The
+  order changes immediately after the write instead of waiting for the
+  background refresh (which may be skipped offline). In the scoped subtask
+  list, `position` wins over Open/Done: status is a filter, not a section, so
+  moving a done child among open children is visible immediately.
+
 ## [3.0.0] - 2026-11-30
 
 ### Changed
